@@ -253,7 +253,7 @@ async function buildCloseNow(owner, b) {
   return { tx: j.serializedTxBase64, until: j.txMetadata ? j.txMetadata.lastValidBlockHeight : null };
 }
 // A signed trade or close goes to Jupiter, whose keeper adds its signature and sends it.
-async function relay(owner, signed, action) {
+async function relay(owner, signed, action, coin) {
   if (!['increase-position', 'decrease-position'].includes(action)) return { status: 400, body: { error: 'Unknown' } };
   const bad = checkInstant(signed, owner);
   if (bad) return { status: 400, body: { error: bad } };
@@ -267,11 +267,24 @@ async function relay(owner, signed, action) {
     console.warn('xtreme: execute unclear', String(e && e.message).slice(0, 120));
     return { status: 200, body: { signature: sig, unsure: true } };
   }
-  if (r.ok && j.txid) return { status: 200, body: { signature: j.txid } };
+  if (r.ok && j.txid) {
+    // closed now: a close kept for later must never fire on a new trade in the same spot
+    const m = action === 'decrease-position' && X_MARKETS.find((x) => x.sym === coin);
+    if (m) await endKept(owner, positionPda(owner, m.custody), 'closed early').catch(() => {});
+    return { status: 200, body: { signature: j.txid } };
+  }
   console.warn('xtreme: execute refused', r.status, JSON.stringify(j).slice(0, 200));
   if (r.status >= 500) return { status: 200, body: { signature: sig, unsure: true } };
   return { status: 409, body: { error: plain(j) + ' Nothing moved.' } };
 }
+
+// The kept closes for a trade that's gone: marked done, so they are never sent;
+// the sweep gives their nonce deposits back.
+const endKept = (owner, position, note) => patchStore((s) => {
+  let n = 0;
+  for (const it of Object.values(s.items)) if (it.owner === owner && it.position === position && ['creating', 'pending', 'armed'].includes(it.state)) { Object.assign(it, { state: 'done', note, signed: null }); n++; }
+  return n > 0;
+});
 
 // ---------------- the laundry's own small transactions ----------------
 // Confirmed by asking, never by a websocket: the paid node turns busy websockets
@@ -391,7 +404,15 @@ async function sweep() {
   for (const it of Object.values(store.items)) {
     const set = (patch) => { changes[it.id] = { ...(changes[it.id] || {}), ...patch }; Object.assign(it, patch); };
     try {
-      if (it.state === 'armed' && now >= it.dueAt) {
+      if (it.state === 'armed' && now < it.dueAt) {
+        // the trade is gone before its day (closed elsewhere, or wiped out): end the close now,
+        // so it can never fire on a new trade on the same coin
+        // two misses an hour apart, so one empty answer from Jupiter can't cancel a close
+        const open = await isOpen(it);
+        if (open === true && it.goneAt) set({ goneAt: null });
+        else if (open === false && !it.goneAt) set({ goneAt: now });
+        else if (open === false && now - it.goneAt > 50 * 60e3) set({ state: 'done', note: 'gone before its day', signed: null });
+      } else if (it.state === 'armed' && now >= it.dueAt) {
         const open = await isOpen(it);
         if (open === false) { set({ state: 'done', note: 'closed before its day' }); }
         else if (open) {
@@ -455,7 +476,7 @@ export default async function handler(req, res) {
     if (slowDown('x:' + owner)) return res.status(429).json({ error: 'Slow down a moment, then try again.' });
     if (q === 'open') { const r = await buildOpen(owner, body); return res.status(r.tx ? 200 : 400).json(r); }
     if (q === 'close') { const r = await buildCloseNow(owner, body); return res.status(r.tx ? 200 : 400).json(r); }
-    if (q === 'relay') { const r = await relay(owner, body.signed, String(body.action || '')); return res.status(r.status).json(r.body); }
+    if (q === 'relay') { const r = await relay(owner, body.signed, String(body.action || ''), String(body.coin || '')); return res.status(r.status).json(r.body); }
     if (q === 'schedule') { const r = await schedule(owner, body); return res.status(r.tx ? 200 : 400).json(r); }
     if (q === 'arm') { const r = await arm(owner, String(body.id || ''), body.signed); return res.status(r.status).json(r.body); }
     return res.status(404).json({ error: 'Unknown' });

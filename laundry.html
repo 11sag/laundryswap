@@ -3048,7 +3048,7 @@ function xtremePanel() {
       const when = !c ? 'Auto close is off.' : c.state === 'armed' ? 'Closes by itself on ' + fmtDay(c.dueAt) + '.' : c.state === 'sent' ? 'Closing now.' : c.state === 'failed' ? 'Auto close didn’t go through. Close it now.' : 'Auto close is off.';
       const up = t.pnl >= 0 ? 'Up ' + usd(t.pnl) : 'Down ' + usd(-t.pnl);
       h += '<div class="drow" style="flex-wrap:wrap"><div class="dtxt"><b>' + (Math.round(t.leverage * 10) / 10 || 2) + 'x ' + esc(t.sym) + ': ' + usd(t.value) + ' now</b><small>' + up + '. Wiped out below ' + usd(t.wipeout) + '. ' + when + '</small></div>'
-        + (!c || c.state === 'pending' ? '<button type="button" class="dbtn soft" data-xarm="' + esc(t.sym) + '">Turn on auto close</button>' : '')
+        + (!c || c.state === 'pending' || c.state === 'failed' ? '<button type="button" class="dbtn soft" data-xarm="' + esc(t.sym) + '">Turn on auto close</button>' : '')
         + '<button type="button" class="dbtn" data-xclose="' + esc(t.sym) + '">Close now</button></div>';
     }
   }
@@ -3389,7 +3389,7 @@ function xtremeClose(coin) {
     dnote('Approve the close in your wallet. You get USDC back.');
     const signed = await xSign(r.tx);
     dnote('Sent. Waiting for the network…');
-    const s = await xpost('relay', { signed, action: 'decrease-position' });
+    const s = await xpost('relay', { signed, action: 'decrease-position', coin });
     if (!s.signature) throw new Error(s.error || 'That didn’t go through. Nothing moved.');
     const st = await waitSig(s.signature, r.until), link = 'https://solscan.io/tx/' + s.signature;
     if (st === 'failed' || st === 'expired') { dnote('That didn’t go through. Nothing moved.', true, link); return false; }
