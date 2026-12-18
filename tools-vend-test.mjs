@@ -9,6 +9,7 @@ import WS from 'ws';
 import * as web3 from '@solana/web3.js';
 import * as blob from './tools-dev-blob-stub.mjs';
 import { vendDraw, seedHash, VEND } from './laundry-core.js';
+await import('./tools-dev-guard.mjs');            // stops unless the store is the in-memory one
 
 const PORT = 18911, REAL = 'https://api.mainnet-beta.solana.com';
 const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
@@ -19,7 +20,8 @@ const VW = vendKey.publicKey.toBase58();
 const G00BS = ['ERaF33ZyGpuvLDMbxkW7bQEoRoeN2SYFZh93CBkf2JZC', 'DP7n5uQRc5g51B4dD4fVSqA8VrrGkqLbytNCtazBbm2m', 'BMhTSPsvwiaANjwjzMtQ9phf66ZMSsMX3UipxHQNC1bF'];
 const SPAM = web3.Keypair.generate().publicKey.toBase58();  // an "NFT" with no metadata at all
 const HELD = new Map([[VW, new Set([...G00BS, SPAM])]]);    // owner -> mints, as the stand-in chain sees it
-const SEND = { mode: 'ok', count: 0, sigs: new Map() };
+// slow: { sig, ms, nth, seen, began } makes the nth status read of that signature answer late (began() is called as it starts waiting)
+const SEND = { mode: 'ok', count: 0, sigs: new Map(), slow: null };
 const acct = (mint, owner) => ({ pubkey: web3.Keypair.generate().publicKey.toBase58(), account: { data: { parsed: { info: { mint, owner, tokenAmount: { amount: '1', decimals: 0, uiAmount: 1 } } } } } });
 
 // ---- the stand-in RPC ----
@@ -37,7 +39,13 @@ const answer = async (m) => {
     SEND.sigs.set(sig, true);
     return ok(sig);
   }
-  if (m.method === 'getSignatureStatuses') return ok({ context: { slot: globalThis.LAGGING ? 1 : 9e11 }, value: m.params[0].map((s) => SEND.sigs.has(s) ? { slot: 1, confirmations: null, err: null, status: { Ok: null }, confirmationStatus: 'confirmed' } : null) });
+  // how far the chain has got: far past any made-up send here, so one never seen is one that can never land
+  if (m.method === 'getEpochInfo') return ok({ absoluteSlot: 400000000, blockHeight: 380000000, epoch: 900, slotIndex: 1, slotsInEpoch: 432000 });
+  if (m.method === 'getSignatureStatuses') {
+    const slow = SEND.slow;
+    if (slow && m.params[0][0] === slow.sig && ++slow.seen === slow.nth) { if (slow.began) slow.began(); await new Promise((res) => setTimeout(res, slow.ms)); }
+    return ok({ context: { slot: globalThis.LAGGING ? 1 : 9e11 }, value: m.params[0].map((s) => SEND.sigs.has(s) ? { slot: 1, confirmations: null, err: null, status: { Ok: null }, confirmationStatus: 'confirmed' } : null) });
+  }
   for (let i = 0; i < 4; i++) {
     const r = await fetch(REAL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(m) });
     if (r.status !== 429) return r.json();
@@ -63,15 +71,16 @@ wss.on('connection', (ws) => ws.on('message', (raw) => {
 }));
 
 // ---- the handler, with this test's settings ----
-Object.assign(process.env, { LAUNDRY_NEW_WALLETS_PER_IP: '1000', AUTH_SECRET: 'test-secret', VEND_SECRET: b58(vendKey.secretKey), MAINNET_RPC_URL: `http://127.0.0.1:${PORT}`, SOLANA_NETWORK: 'devnet' });
+Object.assign(process.env, { LAUNDRY_NEW_WALLETS_PER_IP: '1000', CRON_SECRET: 'cron-test', AUTH_SECRET: 'test-secret', VEND_SECRET: b58(vendKey.secretKey), MAINNET_RPC_URL: `http://127.0.0.1:${PORT}`, SOLANA_NETWORK: 'devnet' });
 const handler = (await import('./api/laundry.js')).default;
 const mac = (s) => crypto.createHmac('sha256', 'test-secret').update(s).digest('base64url');
 const session = (owner) => { const p = Buffer.from(JSON.stringify({ owner, exp: Date.now() + 36e5 })).toString('base64url'); return p + '.' + mac('s:' + p); };
-async function call(q, { owner, body, ip = '1.1.1.1', method = 'POST' } = {}) {
-  const req = { method, query: { q }, body: body || {}, headers: { 'x-forwarded-for': ip, ...(owner ? { authorization: 'Bearer ' + session(owner) } : {}) } };
+// `via` is another copy of the handler (one loaded with other settings); `headers` are added as they are
+async function call(q, { owner, body, ip = '1.1.1.1', method = 'POST', headers = {}, via = handler } = {}) {
+  const req = { method, query: { q }, body: body || {}, headers: { 'x-forwarded-for': ip, ...(owner ? { authorization: 'Bearer ' + session(owner) } : {}), ...headers } };
   return new Promise((resolve) => {
     const res = { code: 200, setHeader() {}, status(c) { this.code = c; return this; }, json(d) { resolve({ code: this.code, ...d }); }, send() { resolve({ code: this.code }); }, end() { resolve({ code: this.code }); } };
-    handler(req, res);
+    via(req, res);
   });
 }
 const ledger = () => blob.read('laundry/ledger.json');
@@ -225,6 +234,90 @@ check('it says it was a gift, and what the draw itself gave', gp.out.fairness.gi
   && vendDraw(gp.out.fairness.seed, gp.out.fairness.clientSeed, gp.out.fairness.nonce, gp.out.fairness.canWin).kind === 'candy');
 const gp2 = await pullAs(G, 'candy', '6.6.6.6');
 check('only one pull gets the gift', gp2.out.kind === 'candy' && !gp2.out.fairness.gift);
+
+// ---- one win is one NFT: a "never landed" verdict only undoes the claim it judged ----
+HELD.set(VW, new Set(G00BS));
+// a win whose send, signed 200 seconds ago, never landed
+const stuckWin = (owner, id, sig) => setLedger((l) => { l.wallets[owner] = { staked: {}, detail: {}, accrued: 0,
+  vendWins: [{ id, at: new Date().toISOString(), state: 'unconfirmed', mint: G00BS[0], signature: sig, validUntil: 1, claimAt: Date.now() - 200e3 }] }; });
+const H = wallet();
+// resolves when the stand-in chain starts holding back its answer about `sig` (or after 20 seconds, so nothing can hang)
+const waitOn = (sig, ms, nth = 1) => new Promise((began) => { SEND.slow = { sig, ms, nth, seen: 0, began }; setTimeout(began, 20e3); });
+{
+  // A claim request judges the dead send, but its look at the chain answers late. By then
+  // a newer claim holds the win (another tab, the sweeper): the late verdict must leave it be.
+  const dead = b58(crypto.randomBytes(64)), newer = b58(crypto.randomBytes(64));
+  stuckWin(H, 'wH', dead);
+  const waiting = waitOn(dead, 1500), sent0 = SEND.count;
+  const late = call('vclaim', { owner: H, body: { id: 'wH' } });
+  await waiting;
+  const t1 = Date.now();
+  setLedger((l) => Object.assign(l.wallets[H].vendWins[0], { state: 'claiming', mint: G00BS[1], signature: newer, validUntil: 999, claimAt: t1 }));
+  const r = await late; SEND.slow = null;
+  const v = ledger().wallets[H].vendWins[0];
+  check('a late verdict on an old send does not undo a newer claim, and sends nothing', r.code === 409 && SEND.count === sent0 && v.state === 'claiming' && v.signature === newer && v.mint === G00BS[1] && v.claimAt === t1,
+    `${r.code} sends ${SEND.count - sent0} state ${v.state}`);
+}
+{
+  // the same through two claim requests at once: the second one's look at the chain answers 4 seconds late
+  const H2 = wallet(), dead = b58(crypto.randomBytes(64));
+  stuckWin(H2, 'wH2', dead);
+  SEND.slow = { sig: dead, ms: 4000, nth: 2, seen: 0 };
+  const sent0 = SEND.count;
+  const both = await Promise.all([call('vclaim', { owner: H2, body: { id: 'wH2' } }), call('vclaim', { owner: H2, body: { id: 'wH2' } })]);
+  SEND.slow = null;
+  const won = both.filter((x) => x.claimed);
+  check('two claim requests at once on a stuck win send one NFT, not two', SEND.count === sent0 + 1 && won.length >= 1 && new Set(won.map((x) => x.mint)).size === 1 && ledger().wallets[H2].vendWins[0].state === 'claimed',
+    `sends ${SEND.count - sent0}; replies ${both.map((x) => x.code + (x.claimed ? ' ' + String(x.mint).slice(0, 6) : '')).join(' | ')}`);
+}
+{
+  // and the sweeper: it read the ledger, then its look at the chain answers late, and a newer claim is in place by then
+  const K = wallet(), dead = b58(crypto.randomBytes(64)), newer = b58(crypto.randomBytes(64));
+  stuckWin(K, 'wK', dead);
+  const waiting = waitOn(dead, 1500);
+  const sweeping = call('sweep', { method: 'GET', headers: { authorization: 'Bearer cron-test' } });
+  await waiting;
+  const t1 = Date.now();
+  setLedger((l) => Object.assign(l.wallets[K].vendWins[0], { state: 'claiming', mint: G00BS[1], signature: newer, validUntil: 999, claimAt: t1 }));
+  const sw = await sweeping; SEND.slow = null;
+  const v = ledger().wallets[K].vendWins[0];
+  check('the sweeper\'s late verdict leaves a newer claim alone too', sw.code === 200 && v.state === 'claiming' && v.signature === newer && v.mint === G00BS[1] && v.claimAt === t1, `${sw.code} state ${v.state} ${JSON.stringify(sw.seen || '')}`);
+  setLedger((l) => { delete l.wallets[K]; delete l.wallets[H]; });          // made-up claims: not left holding stock
+}
+
+// ---- the day's count of first free bubbles holds however a wallet's record was made ----
+{
+  process.env.LAUNDRY_NEW_WALLETS_PER_IP = '5';
+  const capped = (await import('./api/laundry.js?five-a-day')).default;     // the same handler, set to five new wallets a day per connection
+  const IP = '8.8.4.4', ask = (q, o) => call(q, { ip: IP, via: capped, ...o });
+  let plain = 0;
+  for (let i = 0; i < 8; i++) if ((await ask('pops', { owner: wallet(), method: 'GET' })).starter === 200) plain++;
+  check('one connection gives five wallets a day their first free bubbles', plain === 5, `gave ${plain}`);
+  // past that, a record made some other way first (a pull, a swap, an invite) is no way round it
+  const got = {};
+  for (const first of ['vcommit', 'commit', 'ref']) {
+    got[first] = 0;
+    for (let i = 0; i < 3; i++) {
+      const w = wallet();
+      await ask(first, { owner: w, method: first === 'vcommit' ? 'POST' : 'GET' });
+      const r = await ask('pops', { owner: w, method: 'GET' });
+      if (r.starter || r.pops || !ledger().wallets[w]) got[first]++;
+    }
+  }
+  check('past it, a wallet whose record was made by a pull, a swap or an invite first gets none either', Object.values(got).every((n) => n === 0), JSON.stringify(got));
+  // a pull itself is never held back: bubbles the wallet popped buy one all the same
+  const w = wallet();
+  await ask('vcommit', { owner: w });
+  await ask('pops', { owner: w, body: { n: 150 } });
+  const pull = await ask('vend', { owner: w, body: { clientSeed: 'x' } });
+  check('a pull is still not held back by it', pull.code === 200 && pull.pops === 50, `${pull.code} ${pull.error || ''} pops ${pull.pops}`);
+  check('and another connection is not touched', (await call('pops', { owner: wallet(), method: 'GET', ip: '8.8.4.5', via: capped })).starter === 200);
+  // an invite is counted the same way: past the day's count the friend gets the 300, not the free 200 as well
+  const inviter = wallet(), friend = wallet();
+  const code = (await ask('ref', { owner: inviter, method: 'GET' })).code;
+  const joined = await ask('ref', { owner: friend, body: { code } });
+  check('a friend who joins past the day\'s count gets the invite bubbles only', joined.bonus === 300 && joined.pops === 300, `bonus ${joined.bonus} pops ${joined.pops}`);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 rpc.close(); wss.close();

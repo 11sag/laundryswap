@@ -7,25 +7,42 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import WS from 'ws';
 import * as web3 from '@solana/web3.js';
+import * as spl from '@solana/spl-token';
 import * as blob from './tools-dev-blob-stub.mjs';
+await import('./tools-dev-guard.mjs');            // stops unless the store is the in-memory one
 
 const PORT = 18919, REAL = 'https://api.mainnet-beta.solana.com', LAMPORTS = 1e9, SOL = 'So11111111111111111111111111111111111111112';
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const b58 = (bytes) => { const d = [0]; for (const b of bytes) { let c = b; for (let i = 0; i < d.length; i++) { c += d[i] << 8; d[i] = c % 58; c = (c / 58) | 0; } while (c) { d.push(c % 58); c = (c / 58) | 0; } } let o = ''; for (const b of bytes) { if (b === 0) o += '1'; else break; } return o + d.reverse().map((x) => B58[x]).join(''); };
 const washer = web3.Keypair.generate(), LAUNDRY = washer.publicKey.toBase58();
 // failPayout and failRefund refuse the next payout or refund send (a refund carries ':refund' in its memo)
-const RPC = { failPayout: 0, failRefund: 0, sends: [], payments: new Map(), flaky: 0, dropped: new Set(), refuseNext: 0 };
+// accounts: addresses the stand-in chain answers for itself (address -> account), instead of asking mainnet
+const RPC = { balance: null, failPayout: 0, failRefund: 0, sends: [], raw: new Map(), payments: new Map(), flaky: 0, dropped: new Set(), refuseNext: 0, accounts: new Map() };
 // the signature a sent transaction really carries
 const sigOf = (b64) => { try { return b58(web3.VersionedTransaction.deserialize(Buffer.from(b64, 'base64')).signatures[0]); } catch { return null; } };
-// a payment the "player" made: what the chain would say about it
-function pay({ from, lamports, memo }) {
+// what a plain SOL send from the laundry pays, read off the transaction itself: to whom, how much, and its memo
+const sentPay = (sig) => {
+  if (!RPC.raw.has(sig)) return {};                          // nothing was sent under that signature
+  const tx = web3.VersionedTransaction.deserialize(Buffer.from(RPC.raw.get(sig), 'base64'));
+  const keys = tx.message.staticAccountKeys.map((k) => k.toBase58());
+  const x = tx.message.compiledInstructions.find((i) => keys[i.programIdIndex] === '11111111111111111111111111111111');
+  const note = tx.message.compiledInstructions.find((i) => keys[i.programIdIndex] === 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+  return { to: keys[x.accountKeyIndexes[1]], lamports: Number(Buffer.from(x.data).readBigUInt64LE(4)), memo: note ? Buffer.from(note.data).toString() : null };
+};
+// a payment the "player" made: what the chain would say about it. `from` may be
+// several signers; `memo` one or several real Memo instructions; `logs` replaces
+// its log lines; `memoProgram` is the older Memo program; `inner` puts the memo
+// inside another program's call instead of in the payment itself.
+const MEMO2 = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr', MEMO1 = 'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo';
+function pay({ from, lamports, memo, ...more }) {
   const sig = b58(crypto.randomBytes(64));
-  RPC.payments.set(sig, { from, lamports, memo });
+  RPC.payments.set(sig, { from, lamports, memo, ...more });
   return sig;
 }
 const answer = async (m) => {
   const ok = (result) => ({ jsonrpc: '2.0', id: m.id, result });
-  if (m.method === 'getBalance' && m.params[0] === LAUNDRY) return ok({ context: { slot: 1 }, value: 10 * LAMPORTS });
+  if (m.method === 'getBalance' && m.params[0] === LAUNDRY) return ok({ context: { slot: 1 }, value: RPC.balance == null ? 10 * LAMPORTS : RPC.balance });
+  if (m.method === 'getAccountInfo' && RPC.accounts.has(m.params[0])) return ok({ context: { slot: 1 }, value: RPC.accounts.get(m.params[0]) });
   if (m.method === 'sendTransaction') {
     if (RPC.refuseNext > 0) { RPC.refuseNext--; return { jsonrpc: '2.0', id: m.id, error: { code: -32002, message: 'mock: This transaction has already been processed' } }; }
     const isRefund = Buffer.from(m.params[0], 'base64').includes(':refund');
@@ -34,6 +51,7 @@ const answer = async (m) => {
       return { jsonrpc: '2.0', id: m.id, error: { code: -32002, message: 'mock: refused' } };
     }
     const real = sigOf(m.params[0]) || b58(crypto.randomBytes(64));
+    RPC.raw.set(real, m.params[0]);
     // flaky: the network takes it but the answer never comes back
     if (RPC.flaky > 0) { RPC.flaky--; RPC.sends.push(real); return { __http: 502 }; }
     RPC.sends.push(real); return ok(real);
@@ -42,12 +60,20 @@ const answer = async (m) => {
   if (m.method === 'getTransaction') {
     const p = RPC.payments.get(m.params[0]);
     if (!p) return { jsonrpc: '2.0', id: m.id, error: { code: -32004, message: 'mock: not kept' } };
-    return ok({ slot: 1, blockTime: 1, transaction: { signatures: [m.params[0]], message: { accountKeys: [p.from, LAUNDRY, '11111111111111111111111111111111', 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'] } },
-      meta: { err: null, fee: 5000, preBalances: [5 * LAMPORTS, 10 * LAMPORTS, 1, 1], postBalances: [5 * LAMPORTS - p.lamports - 5000, 10 * LAMPORTS + p.lamports, 1, 1],
-        logMessages: [].concat(p.memo).map((m) => `Program log: Memo (len ${m.length}): "${m}"`), loadedAddresses: { writable: [], readonly: [] } } });
+    // as a node gives it: who signed, the transfer, and each memo as an instruction to the Memo program
+    const signers = [].concat(p.from), memos = [].concat(p.memo || []), n = signers.length;
+    const keys = [...signers, LAUNDRY, '11111111111111111111111111111111', p.memoProgram || MEMO2];
+    const memoIxs = memos.map((t) => ({ programIdIndex: n + 2, accounts: [], data: b58(Buffer.from(t)) }));
+    const pre = keys.map((k, i) => i < n ? 5 * LAMPORTS : i === n ? 10 * LAMPORTS : 1), post = pre.slice();
+    post[0] -= p.lamports + 5000; post[n] += p.lamports;
+    return ok({ slot: 1, blockTime: 1, transaction: { signatures: [m.params[0]], message: { header: { numRequiredSignatures: n, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 2 }, accountKeys: keys,
+      instructions: [{ programIdIndex: n + 1, accounts: [0, n], data: b58(crypto.randomBytes(12)) }, ...(p.inner ? [] : memoIxs)] } },
+      meta: { err: null, fee: 5000, preBalances: pre, postBalances: post, innerInstructions: p.inner ? [{ index: 0, instructions: memoIxs }] : [],
+        logMessages: p.logs || memos.map((t) => `Program log: Memo (len ${t.length}): ${JSON.stringify(t)}`), loadedAddresses: { writable: [], readonly: [] } } });
   }
   if (m.method === 'getSignaturesForAddress' && m.params[0] === LAUNDRY) {
-    return ok([...RPC.payments.entries()].map(([signature, p]) => ({ signature, err: null, memo: [].concat(p.memo).map((m) => `[${m.length}] ${m}`).join('; '), slot: 1 })));
+    // newest first, as a node lists them, each with the memos of its own instructions
+    return ok([...RPC.payments.entries()].reverse().map(([signature, p]) => ({ signature, err: null, memo: (p.inner ? [] : [].concat(p.memo || [])).map((t) => `[${t.length}] ${t}`).join('; ') || null, slot: 1 })));
   }
   return (await fetch(REAL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(m) })).json();
 };
@@ -127,12 +153,17 @@ const again = await wash(A, { job: p3.job, signature: sig3 });
 check('asking again returns the same wash, no second payout', again.signature === r3.signature && RPC.sends.length - sendsBefore === 1);
 check('ledger: done, with both signatures', job(A, p3.job).state === 'done' && job(A, p3.job).paySig === sig3 && job(A, p3.job).outSig === r3.signature);
 
-// a payout that cannot be sent is refunded
+// a payout that cannot be sent is not refunded: the wash was drawn, so its drawn value goes out in SOL
 await commit(B);
 const p4 = await payFor(B);
 RPC.failPayout = 1;
+const sends4 = RPC.sends.length;
 const r4 = await wash(B, { job: p4.job, signature: pay({ from: B, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p4.job }) });
-check('failed payout refunds the payment', r4.code === 502 && /sent back/.test(r4.error) && job(B, p4.job).state === 'refunded' && job(B, p4.job).refund, r4.error);
+const out4 = r4.live ? sentPay(r4.signature) : {};
+check('a payout that cannot be sent is paid in SOL at the drawn value, never refunded', r4.code === 200 && r4.live && r4.token.symbol === 'SOL' && r4.washed === Math.floor(0.1 * LAMPORTS * r4.cycle.mult)
+  && out4.to === B && out4.lamports === r4.washed && out4.memo === 'laundry:' + p4.job + ':out' && RPC.sends.length === sends4 + 1, `${r4.code} ${r4.cycle && r4.cycle.mult}x -> ${r4.out} SOL ${r4.error || ''}`);
+check('that wash ends done like any other: seed shown, the token asked for kept, and a line saying why SOL came', job(B, p4.job).state === 'done' && !job(B, p4.job).refund && job(B, p4.job).asked === BONK
+  && crypto.createHash('sha256').update((r4.fairness || {}).seed || '').digest('hex') === (r4.fairness || {}).hash && /paid in SOL/.test(r4.note || ''), r4.note);
 
 // a short payment gets its own amount back
 await commit(C);
@@ -147,16 +178,27 @@ pay({ from: D, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p6.job });
 const r6 = await wash(D, { job: p6.job });
 check('a wash with a lost signature still finishes', r6.code === 200 && r6.live, `out ${r6.out}`);
 
-// a refund the network refuses is tried again on the next ask
+// a SOL payout the network refuses is tried again on the next ask
 const [F] = [wallet()];
 await commit(F);
 const pF = await payFor(F);
-RPC.failPayout = 1; RPC.failRefund = 1;                   // the payout, then the refund
+RPC.failPayout = 2;                                       // the swap, then the SOL sent in its place
 const sigF = pay({ from: F, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + pF.job });
 const f1 = await wash(F, { job: pF.job, signature: sigF });
-check('refund that fails leaves the wash waiting, not over', f1.code === 202 && f1.waiting && job(F, pF.job).state === 'stuck', f1.error);
+check('a SOL payout that fails leaves the wash waiting, not over', f1.code === 202 && f1.waiting && /paid in SOL/.test(f1.error) && job(F, pF.job).state === 'stuck' && job(F, pF.job).solOut === true, f1.error);
+const sendsF = RPC.sends.length;
 const f2 = await wash(F, { job: pF.job });
-check('the next ask sends the refund', f2.code === 502 && /sent back/.test(f2.error) && job(F, pF.job).state === 'refunded' && job(F, pF.job).refund, JSON.stringify(f2).slice(0, 120) + ' state ' + job(F, pF.job).state + ' | ' + job(F, pF.job).refundError);
+check('the next ask sends it, at the same drawn value', f2.code === 200 && f2.live && f2.token.symbol === 'SOL' && job(F, pF.job).state === 'done' && RPC.sends.length === sendsF + 1
+  && sentPay(f2.signature).lamports === Math.floor(0.1 * LAMPORTS * f2.cycle.mult), JSON.stringify(f2).slice(0, 120) + ' state ' + job(F, pF.job).state + ' | ' + job(F, pF.job).refundError);
+// a refund the network refuses (a short payment's) is tried again too, and is still only what arrived
+const F2 = wallet();
+await commit(F2);
+const pF2 = await payFor(F2);
+RPC.failRefund = 1;
+const fr1 = await wash(F2, { job: pF2.job, signature: pay({ from: F2, lamports: 0.03 * LAMPORTS, memo: 'laundry:' + pF2.job }) });
+check('refund that fails leaves the wash waiting, not over', fr1.code === 202 && fr1.waiting && job(F2, pF2.job).state === 'stuck', fr1.error);
+const fr2 = await wash(F2, { job: pF2.job });
+check('the next ask sends the refund', fr2.code === 502 && /sent back/.test(fr2.error) && job(F2, pF2.job).state === 'refunded' && sentPay(job(F2, pF2.job).refund).lamports === 0.03 * LAMPORTS, JSON.stringify(fr2).slice(0, 120) + ' state ' + job(F2, pF2.job).state);
 
 // two requests for the same wash at once pay out once
 await new Promise((r) => setTimeout(r, 8000));
@@ -165,8 +207,8 @@ const p7 = await payFor(E);
 const sig7 = pay({ from: E, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p7.job });
 const before7 = RPC.sends.length;
 const [x1, x2] = await Promise.all([wash(E, { job: p7.job, signature: sig7 }), wash(E, { job: p7.job, signature: sig7 })]);
-// the rule that matters: one transaction out, however the race lands (paid, or
-// refunded when the busy public RPC refuses the payout build)
+// the rule that matters: one transaction out, however the race lands (paid in
+// the token, or in SOL when the busy public RPC refuses the payout build)
 check('double submit sends once', RPC.sends.length - before7 === 1 && ['done', 'refunded'].includes(job(E, p7.job).state), `codes ${x1.code}/${x2.code} sends ${RPC.sends.length - before7} | ${JSON.stringify(x1).slice(0, 160)} | ${JSON.stringify(x2).slice(0, 160)} | state ${job(E, p7.job).state}`);
 
 // any token in: USDC swapped to SOL inside the payment, SOL out of the laundry
@@ -190,7 +232,7 @@ const fy = await wash(Y, { job: py1.job, signature: pay({ from: Y, lamports: 0.1
 const jy = job(Y, py1.job);
 check('a payout that went out though every send errored is not refunded', fy.code === 200 && jy.state === 'done' && !jy.refund && new Set(RPC.sends.slice(sendsY)).size === 1,
   `code ${fy.code} state ${jy.state} sends ${RPC.sends.length - sendsY}`);
-// a wash left unconfirmed settles from the chain: landed means done, gone means one refund
+// a wash left unconfirmed settles from the chain: landed means done, gone means its drawn value once, in SOL
 const Z = wallet();
 const landedSig = b58(crypto.randomBytes(64)), goneSig = b58(crypto.randomBytes(64)); RPC.dropped.add(goneSig);
 const stale = new Date(Date.now() - 5 * 60e3).toISOString();
@@ -209,12 +251,20 @@ const before8 = RPC.sends.length;
 const s1 = await wash(Z, { job: pz1.job });
 check('an unconfirmed payout that landed is marked done, nothing sent', s1.code === 200 && s1.live && job(Z, pz1.job).state === 'done' && RPC.sends.length === before8, `code ${s1.code}`);
 const s2 = await wash(Z, { job: pz2.job });
-check('an unconfirmed payout that can never land is refunded once', s2.code === 502 && /sent back/.test(s2.error) && s2.final && job(Z, pz2.job).state === 'refunded' && RPC.sends.length === before8 + 1, s2.error);
-check('asking again sends no second refund', (await wash(Z, { job: pz2.job })).code === 400 && RPC.sends.length === before8 + 1);
+check('an unconfirmed payout that can never land is paid once in SOL at the drawn value, not refunded', s2.code === 200 && s2.live && s2.token.symbol === 'SOL' && job(Z, pz2.job).state === 'done' && !job(Z, pz2.job).refund
+  && RPC.sends.length === before8 + 1 && sentPay(s2.signature).lamports === Math.floor(0.1 * LAMPORTS * s2.cycle.mult), s2.error || `${s2.cycle && s2.cycle.mult}x`);
+check('asking again sends nothing more', (await wash(Z, { job: pz2.job })).signature === s2.signature && RPC.sends.length === before8 + 1);
 const s3 = await wash(Z, { job: pz3.job });
-check('a wash whose server stopped before paying out is refunded', s3.code === 502 && job(Z, pz3.job).state === 'refunded', s3.error);
+check('a wash whose server stopped before paying out is paid in SOL at the drawn value too', s3.code === 200 && s3.live && s3.token.symbol === 'SOL' && job(Z, pz3.job).state === 'done'
+  && RPC.sends.length === before8 + 2 && sentPay(s3.signature).lamports === Math.floor(0.1 * LAMPORTS * s3.cycle.mult), s3.error || `${s3.cycle && s3.cycle.mult}x`);
 const s4 = await wash(Z, { job: pz4.job });
 check('an older wash with no record of its payout waits for a person', s4.code === 202 && job(Z, pz4.job).state === 'washing');
+// the stake only ever goes back for a payment that came in short, and then only what arrived:
+// a short payment whose server stopped right after taking it gets its 0.03 SOL back, not the wash's 0.1
+const pz5 = await leftAs({ state: 'washing', once: 1, paid: 0.03 * LAMPORTS });
+const s5 = await wash(Z, { job: pz5.job });
+check('a short payment left mid way is refunded only what arrived', s5.code === 502 && /short/.test(s5.error) && job(Z, pz5.job).state === 'refunded' && sentPay(job(Z, pz5.job).refund).lamports === 0.03 * LAMPORTS
+  && sentPay(job(Z, pz5.job).refund).to === Z, `${s5.error} | sent ${job(Z, pz5.job).refund ? sentPay(job(Z, pz5.job).refund).lamports : 'nothing'}`);
 
 // ---- one payment can only ever pay for one wash ----
 const X = wallet();
@@ -229,8 +279,195 @@ const one = pay({ from: X, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + px3.job 
 const ok3 = await wash(X, { job: px3.job, signature: one }), again4 = await wash(X, { job: px4.job, signature: one });
 check('the same payment cannot pay a second wash', ok3.code === 200 && again4.code === 400, again4.error);
 
-// ---- lucky socks: invite links, the swap bonus, and Free Rinse ----
+// ---- the memo is read from the payment's own instructions, never from its log lines ----
+// (washes into a token that does not exist: the swap cannot be built, so no Jupiter call is made,
+// and each one that is paid comes back in SOL at its drawn value)
+const NOPE = () => wallet();
 const led = () => blob.read('laundry/ledger.json');
+{
+  // several wallets sign one payment that calls some program of their own, which
+  // writes one log line naming every wash. There is no Memo instruction at all.
+  const W = [wallet(), wallet(), wallet()], P = [];
+  for (const o of W) { await commit(o); P.push(await payFor(o, { mint: NOPE() })); }
+  const line = 'Program log: Memo (len 9): ' + P.map((p) => `"laundry:${p.job}"`).join(' ');
+  const fake = pay({ from: W, lamports: 0.1 * LAMPORTS, memo: [], logs: ['Program ' + wallet() + ' invoke [1]', line] });
+  const sends0 = RPC.sends.length, out = [];
+  for (let i = 0; i < W.length; i++) out.push(await wash(W[i], { job: P[i].job, signature: fake }));
+  check('a log line that only looks like a memo pays no one, however many wallets signed', out.every((r) => r.code === 400 && /another wash/.test(r.error)) && RPC.sends.length === sends0, out.map((r) => r.code + ' ' + (r.error || 'PAID')).join(' | '));
+  // the same wash named by a Memo instruction that another program made on the way
+  const I = wallet(); await commit(I); const pi = await payFor(I, { mint: NOPE() });
+  const ri = await wash(I, { job: pi.job, signature: pay({ from: I, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + pi.job, inner: true }) });
+  check('a memo made inside another program\'s call does not count', ri.code === 400 && RPC.sends.length === sends0, ri.error);
+  // the older Memo program is as good as the newer one
+  const O = wallet(); await commit(O); const po = await payFor(O, { mint: NOPE() });
+  const ro = await wash(O, { job: po.job, signature: pay({ from: O, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + po.job, memoProgram: MEMO1 }) });
+  check('a memo to the older Memo program counts', ro.code === 200 && ro.live === true, ro.error);
+  // a second laundry memo beside the right one still pays nothing, and any other memo beside it is no matter
+  const T = wallet(); await commit(T); const pt = await payFor(T, { mint: NOPE() });
+  const two = await wash(T, { job: pt.job, signature: pay({ from: T, lamports: 0.1 * LAMPORTS, memo: ['laundry:' + pt.job, 'laundry:' + po.job] }) });
+  await commit(T); const pt2 = await payFor(T, { mint: NOPE() });
+  const side = await wash(T, { job: pt2.job, signature: pay({ from: T, lamports: 0.1 * LAMPORTS, memo: ['thanks', 'laundry:' + pt2.job] }) });
+  check('two laundry memos pay nothing; a memo about something else beside the right one is fine', two.code === 400 && side.code === 200 && side.live === true, `${two.error} | ${side.error || 'paid'}`);
+}
+{
+  // Credited once, whoever posts it: even two wallets that somehow held a wash with
+  // the same memo, both signing the one payment, are not both paid.
+  const [W1, W2] = [wallet(), wallet()];
+  const twin = async (lamports) => {
+    await commit(W1); const p = await payFor(W1, { mint: NOPE() }); await commit(W2);
+    const l = led(); (l.wallets[W2].laundry = l.wallets[W2].laundry || []).unshift(JSON.parse(JSON.stringify(l.wallets[W1].laundry.find((x) => x.id === p.job)))); blob.seed('laundry/ledger.json', l);
+    return { id: p.job, sig: pay({ from: [W1, W2], lamports, memo: 'laundry:' + p.job }) };
+  };
+  const t1 = await twin(0.1 * LAMPORTS), sends1 = RPC.sends.length;
+  const a1 = await wash(W1, { job: t1.id, signature: t1.sig }), a2 = await wash(W2, { job: t1.id, signature: t1.sig });
+  check('one payment posted by two wallets is credited once', a1.code === 200 && a1.live && a2.code === 400 && /already used/.test(a2.error) && RPC.sends.length === sends1 + 1 && led().paySigs[t1.sig] === t1.id,
+    `${a1.code} / ${a2.code} ${a2.error || ''}, sends ${RPC.sends.length - sends1}`);
+  // the same for a payment that came in short: one refund for it, ever
+  const t2 = await twin(0.03 * LAMPORTS), sends2 = RPC.sends.length;
+  const b2 = await wash(W2, { job: t2.id, signature: t2.sig }), b1 = await wash(W1, { job: t2.id, signature: t2.sig });
+  check('a short payment posted by two wallets is refunded once', b2.code === 502 && b2.refunded && b1.code === 400 && /already used/.test(b1.error) && RPC.sends.length === sends2 + 1
+    && sentPay(RPC.sends[sends2]).lamports === 0.03 * LAMPORTS, `${b2.code} / ${b1.code} ${b1.error || ''}, sends ${RPC.sends.length - sends2}`);
+}
+
+// ---- once a wash is drawn it stands ----
+{
+  // A token nothing can be swapped into: the payout cannot be built. Every such wash
+  // is paid at its drawn value in SOL, whichever way it was drawn, and none is refunded.
+  const N = wallet(), sendsN = RPC.sends.length, got = [];
+  for (let i = 0; i < 3; i++) {
+    await commit(N); const mint = NOPE(), p = await payFor(N, { mint });
+    const r = await wash(N, { job: p.job, signature: pay({ from: N, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p.job }) });
+    got.push(r.code === 200 && r.live && !r.refunded && r.token.symbol === 'SOL' && r.washed === Math.floor(0.1 * LAMPORTS * r.cycle.mult) && sentPay(r.signature).lamports === r.washed
+      && sentPay(r.signature).to === N && job(N, p.job).state === 'done' && job(N, p.job).asked === mint ? r.cycle.mult : 'BAD ' + r.code + ' ' + (r.error || ''));
+  }
+  check('a wash whose swap cannot be built is paid its drawn value in SOL, never its stake back', got.every((x) => typeof x === 'number') && RPC.sends.length === sendsN + 3, got.join(', '));
+}
+{
+  // two asks at once on a wash owed its SOL payout: one payout, not two
+  const ps = await leftAs({ state: 'stuck', solOut: true, mint: SOL, asked: BONK, washed: 97000000, base: 0.1 * LAMPORTS, refundLamports: 97000000, error: 'The swap could not go through, so your wash is paid in SOL.' });
+  const before = RPC.sends.length;
+  const both = await Promise.all([wash(Z, { job: ps.job }), wash(Z, { job: ps.job })]);
+  const again = await wash(Z, { job: ps.job });
+  check('two asks at once send one SOL payout, not two', RPC.sends.length === before + 1 && job(Z, ps.job).state === 'done' && again.live && sentPay(again.signature).lamports === 97000000,
+    `${RPC.sends.length - before} sent; ${both.map((x) => x.code).join(' ')} then ${again.code}`);
+}
+
+// ---- the fee reserve: a drawn value never takes the laundry below it ----
+{
+  // too low to pay the luckiest cycle: the payment goes back before the draw, whatever it drew
+  const L = wallet(); await commit(L); const pL = await payFor(L);
+  RPC.balance = 10_000_000 + 0.1 * LAMPORTS;
+  const rl = await wash(L, { job: pL.job, signature: pay({ from: L, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + pL.job }) });
+  RPC.balance = null;
+  check('a laundry too low for the luckiest cycle sends the payment back, before the draw', rl.code === 502 && rl.refunded && /low on SOL/.test(rl.error)
+    && job(L, pL.job).state === 'refunded' && sentPay(job(L, pL.job).refund).lamports === 0.1 * LAMPORTS, rl.error);
+  // a drawn value owed in SOL waits while paying it would go below the reserve, then goes out once
+  const ph = await leftAs({ state: 'stuck', solOut: true, mint: SOL, washed: 105000000, base: 0.1 * LAMPORTS, refundLamports: 105000000, error: 'Your SOL did not go out the first time.' });
+  const before = RPC.sends.length;
+  RPC.balance = 10_000_000 + 105000000;
+  const h1 = await wash(Z, { job: ph.job }), h2 = await wash(Z, { job: ph.job }), held = job(Z, ph.job);
+  check('a drawn value that would go below the reserve waits, owed, and nothing is sent', h1.code === 202 && h1.waiting && /low on SOL/.test(h1.error) && h2.code === 202 && /low on SOL/.test(h2.error)
+    && RPC.sends.length === before && held.state === 'stuck' && held.heldAt > 0 && !held.refundClaim, h1.error);
+  RPC.balance = null;
+  const l = blob.read('laundry/ledger.json'); l.wallets[Z].laundry.find((x) => x.id === ph.job).heldAt = Date.now() - 61e3; blob.seed('laundry/ledger.json', l);
+  const h3 = await wash(Z, { job: ph.job });
+  check('once topped up the next ask pays it, the same drawn value, with no word about a swap', h3.code === 200 && h3.live && job(Z, ph.job).state === 'done' && RPC.sends.length === before + 1
+    && sentPay(h3.signature).lamports === 105000000 && !h3.note, JSON.stringify(h3).slice(0, 120));
+  // a wash paid out in SOL (as one paid from another chain can be) whose send is refused says so,
+  // never that a swap failed, and the next ask pays it
+  const S1 = wallet(); await commit(S1); const pS = await payFor(S1);
+  const l2 = blob.read('laundry/ledger.json'); l2.wallets[S1].laundry.find((x) => x.id === pS.job).mint = SOL; blob.seed('laundry/ledger.json', l2);
+  RPC.failPayout = 2;
+  const s1 = await wash(S1, { job: pS.job, signature: pay({ from: S1, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + pS.job }) });
+  const s2 = await wash(S1, { job: pS.job });
+  check('a SOL wash whose send fails says so, with no word about a swap, and the next ask pays it', s1.code === 202 && /did not go out the first time/.test(s1.error || '') && !/swap/.test(s1.error || '')
+    && s2.code === 200 && s2.live && !s2.note && sentPay(s2.signature).lamports === Math.floor(0.1 * LAMPORTS * s2.cycle.mult), (s1.error || s1.code) + ' | ' + (s2.note || s2.code));
+}
+
+// ---- the player's token account: one read decides what is taken out of the wash and what the laundry opens ----
+{
+  const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+  const ataOf = (o) => spl.getAssociatedTokenAddressSync(new web3.PublicKey(BONK), new web3.PublicKey(o)).toBase58();
+  // whether a swap the laundry sent carries an instruction that opens (and pays for) a token account for this wallet
+  const opens = (sig, o) => {
+    if (!RPC.raw.has(sig)) return null;
+    const tx = web3.VersionedTransaction.deserialize(Buffer.from(RPC.raw.get(sig), 'base64')), keys = tx.message.staticAccountKeys.map((k) => k.toBase58());
+    return tx.message.compiledInstructions.some((i) => keys[i.programIdIndex] === ATA_PROGRAM && i.accountKeyIndexes.some((k) => keys[k] === o));
+  };
+  const bonkWash = async (o) => { await commit(o); const p = await payFor(o); return wash(o, { job: p.job, signature: pay({ from: o, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p.job }) }); };
+  // a wallet that already holds a BONK account
+  const HAS = wallet();
+  RPC.accounts.set(ataOf(HAS), { data: [Buffer.alloc(165).toString('base64'), 'base64'], executable: false, lamports: 2039280, owner: TOKEN, rentEpoch: 0, space: 165 });
+  const h = await bonkWash(HAS);
+  check('a wallet that holds the token account is charged nothing for one, and the laundry\'s swap opens none', h.code === 200 && h.live && h.token.symbol !== 'SOL' && h.washed === Math.floor(0.1 * LAMPORTS * h.cycle.mult) && opens(h.signature, HAS) === false,
+    `${h.code} ${h.token && h.token.symbol} washed ${h.washed} ${h.error || ''}`);
+  // an address someone only sent SOL to is not a token account: it is opened, and paid for out of the wash, like any new one
+  const FUNDED = wallet();
+  RPC.accounts.set(ataOf(FUNDED), { data: ['', 'base64'], executable: false, lamports: 890880, owner: '11111111111111111111111111111111', rentEpoch: 0, space: 0 });
+  const f = await bonkWash(FUNDED);
+  check('an address that was only sent SOL is not a token account: it is opened out of the wash as usual', f.code === 200 && f.live && f.token.symbol !== 'SOL' && f.washed === Math.floor(0.1 * LAMPORTS * f.cycle.mult) - 2039280 && opens(f.signature, FUNDED) === true,
+    `${f.code} ${f.token && f.token.symbol} washed ${f.washed} ${f.error || ''}`);
+}
+
+// ---- a payment found by its memo: the owner's own is used, and nobody else's can end the wash ----
+{
+  const V = wallet(), STRANGER = wallet();
+  // the page lost the signature; a stranger who saw the memo on chain sends the laundry one lamport with the same memo
+  await commit(V); const p1 = await payFor(V, { mint: NOPE() });
+  pay({ from: V, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p1.job });
+  const decoy1 = pay({ from: STRANGER, lamports: 1, memo: 'laundry:' + p1.job });
+  const r1 = await wash(V, { job: p1.job });
+  check('a stranger\'s later payment with the same memo cannot end a paid wash', r1.code === 200 && r1.live === true && job(V, p1.job).paySig !== decoy1, `${r1.code} ${r1.error || ''}`);
+  // and it makes no odds which of the two the chain lists first
+  await commit(V); const p2 = await payFor(V, { mint: NOPE() });
+  pay({ from: STRANGER, lamports: 1, memo: 'laundry:' + p2.job });
+  pay({ from: V, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p2.job });
+  const r2 = await wash(V, { job: p2.job });
+  check('whichever of the two comes first', r2.code === 200 && r2.live === true, `${r2.code} ${r2.error || ''}`);
+  // with nothing from the owner, a stranger's payment neither pays the wash nor fails it: it waits, then lapses as unpaid
+  await commit(V); const p3 = await payFor(V, { mint: NOPE() });
+  const decoy3 = pay({ from: STRANGER, lamports: 1, memo: 'laundry:' + p3.job });
+  const sends3 = RPC.sends.length;
+  const r3 = await wash(V, { job: p3.job });
+  check('a stranger\'s payment alone neither pays a wash nor ends it', r3.code === 202 && r3.waiting && job(V, p3.job).state === 'awaiting' && !job(V, p3.job).paySig && RPC.sends.length === sends3, `${r3.code} ${r3.error || ''}`);
+  { const l = led(); l.wallets[V].laundry.find((x) => x.id === p3.job).at = new Date(Date.now() - 4 * 60e3).toISOString(); blob.seed('laundry/ledger.json', l); }
+  const r3b = await wash(V, { job: p3.job });
+  check('left unpaid, it lapses as never paid (not as someone else\'s payment)', r3b.code === 400 && /never arrived/.test(r3b.error) && job(V, p3.job).state === 'expired' && job(V, p3.job).paySig !== decoy3, r3b.error);
+  // the sweeper, for a wash whose page never came back
+  await commit(V); const p4 = await payFor(V, { mint: NOPE() });
+  pay({ from: V, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p4.job });
+  pay({ from: STRANGER, lamports: 1, memo: 'laundry:' + p4.job });
+  { const l = led(); l.wallets[V].laundry.find((x) => x.id === p4.job).at = new Date(Date.now() - 11 * 60e3).toISOString(); blob.seed('laundry/ledger.json', l); }
+  await call(laundry, 'sweep', { method: 'GET', headers: { authorization: 'Bearer cron-test' } });
+  check('the sweeper finishes it the same way', job(V, p4.job).state === 'done', job(V, p4.job).state + ' ' + (job(V, p4.job).error || ''));
+  // the look a new Swap takes at an old unpaid wash: a stranger's payment is not written down as its payment
+  await commit(V); const p5 = await payFor(V, { mint: NOPE() });
+  const decoy5 = pay({ from: STRANGER, lamports: 1, memo: 'laundry:' + p5.job });
+  await commit(V); const p6 = await payFor(V, { mint: NOPE() });
+  const real6 = pay({ from: V, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p6.job });
+  pay({ from: STRANGER, lamports: 1, memo: 'laundry:' + p6.job });
+  { const l = led(); for (const id of [p5.job, p6.job]) l.wallets[V].laundry.find((x) => x.id === id).at = new Date(Date.now() - 11 * 60e3).toISOString(); blob.seed('laundry/ledger.json', l); }
+  await commit(V); await payFor(V, { mint: NOPE() });
+  check('a new Swap keeps an old wash\'s own payment and lets an unpaid one lapse, whatever a stranger sent', job(V, p5.job).state === 'expired' && job(V, p5.job).paySig !== decoy5 && job(V, p6.job).state === 'awaiting' && job(V, p6.job).paySig === real6,
+    `${job(V, p5.job).state} / ${job(V, p6.job).state} ${job(V, p6.job).paySig === real6 ? 'own payment kept' : 'WRONG payment kept'}`);
+  // more than eight matches: a look reads eight and the next goes on from there, so a ninth is still found
+  await commit(V); const p7 = await payFor(V, { mint: NOPE() });
+  const decoys7 = Array.from({ length: 9 }, () => pay({ from: STRANGER, lamports: 1, memo: 'laundry:' + p7.job }));
+  const real7 = pay({ from: V, lamports: 0.1 * LAMPORTS, memo: 'laundry:' + p7.job });
+  { const l = led(); l.wallets[V].laundry.find((x) => x.id === p7.job).at = new Date(Date.now() - 4 * 60e3).toISOString(); blob.seed('laundry/ledger.json', l); }
+  const r7 = await wash(V, { job: p7.job });
+  check('nine strangers\' matches before the payment: one look reads eight, and the wash waits instead of lapsing', r7.code === 202 && job(V, p7.job).state === 'awaiting' && job(V, p7.job).memoPast === decoys7[7], `${r7.code} ${r7.error || ''} ${job(V, p7.job).state}`);
+  const r7b = await wash(V, { job: p7.job });
+  check('the next look goes on from there and finds the payment', r7b.code === 200 && r7b.live === true && job(V, p7.job).paySig === real7, `${r7b.code} ${r7b.error || ''}`);
+  // an old wash lapses only once every match was read and turned down
+  await commit(V); const p8 = await payFor(V, { mint: NOPE() });
+  for (let i = 0; i < 9; i++) pay({ from: STRANGER, lamports: 1, memo: 'laundry:' + p8.job });
+  { const l = led(); l.wallets[V].laundry.find((x) => x.id === p8.job).at = new Date(Date.now() - 4 * 60e3).toISOString(); blob.seed('laundry/ledger.json', l); }
+  const r8 = await wash(V, { job: p8.job }), r8b = await wash(V, { job: p8.job });
+  check('nine matches and none the owner\'s: it waits after one look, and lapses as never paid after the next', r8.code === 202 && r8b.code === 400 && /never arrived/.test(r8b.error) && job(V, p8.job).state === 'expired', `${r8.code} ${r8b.code} ${r8b.error || ''}`);
+}
+
+// ---- lucky socks: invite links, the swap bonus, and Free Rinse ----
 const INV = wallet(), FR = [wallet(), wallet(), wallet()];
 const mine = await call(laundry, 'ref', { owner: INV, method: 'GET' });
 check('every wallet gets an invite code', /^[A-Za-z0-9]{8}$/.test(mine.code || ''), mine.code);
@@ -319,7 +556,7 @@ check('bigger washes are not covered', big.code === 200);
   globalThis.LAGGING = false;
   check('a node that is behind never makes a sent payout look lost', r.code === 202 && r.waiting && RPC.sends.length === before && job(Z, pl.job).state === 'unconfirmed', `${r.code}`);
   const r2 = await wash(Z, { job: pl.job });
-  check('a node that is caught up settles it: refunded once', r2.code === 502 && r2.refunded && r2.final && RPC.sends.length === before + 1);
+  check('a node that is caught up settles it: its drawn value, once, in SOL', r2.code === 200 && r2.live && r2.token.symbol === 'SOL' && job(Z, pl.job).state === 'done' && RPC.sends.length === before + 1);
 }
 {
   // the sweeper finishes what a page left behind, and only for the cron
@@ -427,6 +664,25 @@ const ep5 = await evmPay(G5);
 { const l = blob.read('laundry/ledger.json'); l.wallets[G5].laundry[0].at = new Date(Date.now() - 31 * 60e3).toISOString(); blob.seed('laundry/ledger.json', l); }
 const w7 = await wash(G5, { job: ep5.job });
 check('a payment that never left lapses after half an hour', w7.code === 400 && /never left/.test(w7.error) && job(G5, ep5.job).state === 'expired');
+// a wash that was handed a payment hash is given longer, but a hash Relay never sees paid
+// (any made-up one) cannot keep it open for good: it lapses by age too
+const G6 = wallet();
+const ep6 = await evmPay(G6);
+const aged = (o, ms) => { const l = blob.read('laundry/ledger.json'); l.wallets[o].laundry[0].at = new Date(Date.now() - ms).toISOString(); blob.seed('laundry/ledger.json', l); };
+const w8 = await wash(G6, { job: ep6.job, evmTx: '0x' + 'ee'.repeat(32) });
+aged(G6, 31 * 60e3);
+const w9 = await wash(G6, { job: ep6.job });
+check('a wash that named a payment hash is given longer than half an hour', w8.code === 202 && w9.code === 202 && w9.waiting && job(G6, ep6.job).state === 'awaiting');
+aged(G6, 6 * 3600e3 + 60e3);
+const w10 = await wash(G6, { job: ep6.job });
+check('but a made-up hash cannot keep it open for good: it lapses after six hours', w10.code === 400 && w10.final && /never saw/.test(w10.error) && job(G6, ep6.job).state === 'expired', w10.error);
+// a payment Relay HAS seen is never let go by age: it fills or goes back
+const G7 = wallet();
+const ep7 = await evmPay(G7);
+RELAYSIM.status.set(job(G7, ep7.job).requestId, { status: 'pending' });
+aged(G7, 7 * 3600e3);
+const w11 = await wash(G7, { job: ep7.job, evmTx: '0x' + 'aa'.repeat(32) });
+check('a payment Relay has seen is never let go by age', w11.code === 202 && w11.waiting && job(G7, ep7.job).state === 'awaiting');
 // the server refuses what it should not pass on
 RELAYSIM.to = '0x1111111111111111111111111111111111111111';
 const bad = await evmPay(wallet());
@@ -470,6 +726,26 @@ RELAYSIM.direct = false; RELAYSIM.directAmount = null;
 await new Promise((r) => setTimeout(r, 21000));                 // the list is cached for 20 seconds
 const rec2 = await call(laundry, 'recent', { method: 'GET' });
 check('recent washes name the token and its chain', (rec2.washes || []).some((x) => x.inSymbol === 'PEPE on Ethereum' && x.paid === 2000000));
+
+// ---- old open washes cannot hold the sweeper up ----
+{
+  // five old washes from another chain, each handed a made-up hash (still open: under six hours old),
+  // and one newer wash that is owed a refund
+  const junk = [];
+  for (let i = 0; i < 5; i++) { const o = wallet(), p = await evmPay(o); await wash(o, { job: p.job, evmTx: '0x' + 'bb'.repeat(32) }); aged(o, 5 * 3600e3); junk.push([o, p.job]); }
+  const owed = await leftAs({ state: 'stuck', paid: 0.03 * LAMPORTS, refundLamports: 0.03 * LAMPORTS, error: 'The payment came in short.' });
+  {
+    // only these six in the ledger, so nothing left over from the checks above is swept with them
+    const l = led(), mine = l.wallets[Z].laundry.find((x) => x.id === owed.job);
+    mine.at = new Date(Date.now() - 20 * 60e3).toISOString();
+    const only = { wallets: { [Z]: { ...l.wallets[Z], laundry: [mine] } }, mints: {} };
+    for (const [o] of junk) only.wallets[o] = l.wallets[o];
+    blob.seed('laundry/ledger.json', only);
+  }
+  const sw = await call(laundry, 'sweep', { method: 'GET', headers: { authorization: 'Bearer cron-test' } });
+  check('the sweeper sees to a wash that is owed money first, however many old unpaid ones are ahead of it by age', sw.code === 200 && String((sw.seen || [])[0]).startsWith(owed.job.slice(0, 8))
+    && job(Z, owed.job).state === 'refunded' && (sw.seen || []).length === 6 && junk.every(([o, id]) => job(o, id).state === 'awaiting'), JSON.stringify(sw.seen || sw).slice(0, 200));
+}
 globalThis.fetch = realFetch;
 
 console.log(`${pass} passed, ${fail} failed`);
