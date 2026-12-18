@@ -34,8 +34,11 @@ export const EXACT = {
   'RINSE': '漂洗',
   'SPIN': '甩干',
   'DONE': '完成',
-  'Insert': '投入',
-  'quarter': '硬币',
+  // The coin box label is one line of text that its box breaks after each word
+  // (in Chinese, at the space). Kept whole: a key of just "quarter" would be one
+  // of the pocket wallet's 2,048 recovery words, and no key here may ever match
+  // one of those (tools-zh-test.mjs runs every word through).
+  'Insert quarter': '投入 硬币',
   'Roll a new swap fee range': '重新摇一个兑换费用区间',
   'Washing machine swap': '洗衣机兑换',
   'Amount to pay': '支付金额',
@@ -111,6 +114,11 @@ export const EXACT = {
   'Approve it in your wallet.': '请在钱包里确认。',
   'Washing...': '洗涤中...',
   'Washing. Your payment is in, the machine does the rest.': '洗涤中。你的付款已收到，剩下的交给机器。',
+  // a drawn wash's payout that waits or goes out again (api/laundry.js)
+  'The swap could not go through, so your wash is paid in SOL.': '兑换没能完成，所以这次洗涤用 SOL 支付。',
+  'Your SOL did not go out the first time.': '你的 SOL 第一次没有发出去。',
+  'The laundry is low on SOL right now. Your wash goes out once it is topped up.': '洗衣店的 SOL 暂时不够。补足后，你的洗涤就会发出。',
+  'The payment came in short.': '付款金额不够。',
   'Wait for the wash to finish first.': '请先等这次洗涤完成。',
   'Your wash is running. Swap this once it is done.': '你的洗涤正在进行。完成后再兑换这个。',
   'Your wash is still finishing. It carries on by itself and shows here when it is done.': '你的洗涤还在收尾。它会自己完成，完成后显示在这里。',
@@ -122,6 +130,7 @@ export const EXACT = {
   'The machine jammed. Try again.': '机器卡住了。请再试一次。',
   'The approval did not go through, so nothing was taken.': '确认没有成功，所以没有扣款。',
   'The approval is still on its way. Press Swap again in a minute.': '确认还在路上。请一分钟后再点兑换。',
+  'That took too long. Press Swap again.': '时间太长了。请再点兑换。',
   'Your wallet did not answer. If the payment went through, the wash finishes by itself.': '你的钱包没有回应。如果付款成功，洗涤会自己完成。',
   'You said no in your wallet, so nothing moved.': '你在钱包里拒绝了，所以资金没有变动。',
   'Cancelled in your wallet. Nothing was taken.': '你在钱包里取消了。没有扣款。',
@@ -289,7 +298,7 @@ export const EXACT = {
   'Remove it from this browser? Only do this if it’s empty or you saved the key. Without the key, what’s inside is gone for good.': '要从这个浏览器删除吗？只有在它是空的或你已保存私钥时才这样做。没有私钥，里面的东西就永远没了。',
   'Yes, remove it': '是的，删除',
   'Keep it': '保留',
-  'Approve with your pocket wallet?': '用你的口袋钱包确认吗？',
+  'Approve with Your Pocket Wallet?': '用你的口袋钱包确认吗？',
   'Approve': '确认',
   'This sends a transaction from your pocket wallet.': '这会从你的口袋钱包发出一笔交易。',
   'Paste your main wallet address first.': '请先贴上你的主钱包地址。',
@@ -357,6 +366,13 @@ export const EXACT = {
   'Withdrawn to your wallet.': '已提取到你的钱包。',
   'Unboosted. What’s left is back in your wallet.': '已取消放大，剩下的已回到你的钱包。',
   'One time only: set up your loan account. Approve it in your wallet.': '只需一次：设置你的贷款账户。请在钱包里确认。',
+  // what a transaction does, as its note says it and as the pocket wallet's own card does (the ones with amounts are patterns)
+  'One time only: set up your loan account.': '只需一次：设置你的贷款账户。',
+  'It unstakes this stake.': '解除这笔质押。',
+  'It withdraws this stake to your wallet.': '把这笔质押提取到你的钱包。',
+  'It takes out all your soaking USDC.': '取出你全部浸泡中的 USDC。',
+  'It stops this repeat.': '停止这个定投。',
+  'We can’t tell if that went through. Check your wallet before you try again.': '无法确定这笔交易是否成功。再试之前，请先查看你的钱包。',
   'Set up. Now the boost: checking it with the network…': '设置好了。现在放大：正在向网络确认…',
   'The setup didn’t go through. Nothing moved.': '设置没有成功，资金没有变动。',
   'Couldn’t set up your loan account.': '无法设置你的贷款账户。',
@@ -374,6 +390,7 @@ export const EXACT = {
   'Xtreme isn’t loaded. Try again in a minute.': '极限还没加载。请一分钟后再试。',
   'The trade is open. Now approve the auto close in your wallet. It only closes this trade, on its day.': '交易已开仓。现在请在钱包里确认自动平仓。它只会在到期那天平掉这笔交易。',
   'Approve the close in your wallet. You get USDC back.': '请在钱包里确认平仓。你会收到 USDC。',
+  'It turns on auto close. It only closes this trade, on its day.': '开启自动平仓。它只会在到期那天平掉这笔交易。',
   'Closed. Your USDC is in your wallet.': '已平仓，USDC 已到你的钱包。',
   'Xtreme is on!': '极限已开启！',
   'Your trade is open': '你的交易已开仓',
@@ -492,6 +509,13 @@ export const EXACT = {
 // English day names in a date, in Chinese
 const DAYS = { Monday: '星期一', Tuesday: '星期二', Wednesday: '星期三', Thursday: '星期四', Friday: '星期五', Saturday: '星期六', Sunday: '星期日', today: '今天', tomorrow: '明天' };
 const zhDay = (t) => String(t).replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|today|tomorrow)\b/g, (d) => DAYS[d]);
+// The two halves of "It pays back 50 USDC and takes out 1 SOL."
+const zhPay = (t) => (t === 'pays back all you owe' ? '还清全部欠款' : t.replace(/^pays back (.+) USDC$/, '还款 $1 USDC'));
+const zhTake = (t) => (/^takes out all your \S+$/.test(t) ? t.replace(/^takes out all your (\S+)$/, '取出你全部的 $1') : t.replace(/^takes out (.+) (\S+)$/, '取出 $1 $2'));
+
+// How a wash's payout or refund goes, after its reason (api/laundry.js).
+const GOING = { 'It is on its way': '它在路上了。', 'It will go out shortly': '它很快就会发出。',
+  'Your refund is on its way': '你的退款在路上了。', 'Your refund will go out shortly': '你的退款很快就会发出。' };
 
 // Text with numbers, coins or dates in it: [pattern, Chinese]. A function gets
 // the match and `tr` (to put nested English through the same words).
@@ -513,8 +537,12 @@ export const PATTERNS = [
   [/^First time holding (\S+): 0\.002 SOL of the swap opens its account\.$/, '第一次持有 $1：兑换里的 0.002 SOL 用来开设它的账户。'],
   [/^Enter how much (\S+) to wash\.$/, '请输入要洗多少 $1。'],
   [/^Your wallet holds (.+)\.$/, '你的钱包有 $1。'],
-  [/^Approve it in your wallet\. It sends (.+?) (\S+)(, swapped to SOL,)? to the laundry(?:, ([^.]+))?\. Your (\S+) comes back in a second transaction\.$/,
-    (m) => '请在钱包里确认。它会把 ' + m[1] + ' ' + m[2] + (m[3] ? '（换成 SOL）' : '') + ' 发到洗衣店' + (m[4] ? '（' + m[4] + '）' : '') + '。你的 ' + m[5] + ' 会在第二笔交易里回来。'],
+  // A note that asks for a yes in the wallet and then says what the transaction
+  // does. That second part is also what the pocket wallet's own card shows, so
+  // each one has its own words here and goes through them either way.
+  [/^Approve it in your wallet\. (.+)$/, (m, tr) => '请在钱包里确认。' + tr(m[1])],
+  [/^It sends (.+?) (\S+)(, swapped to SOL,)? to the laundry(?:, ([^.]+))?\. Your (\S+) comes back in a second transaction\.$/,
+    (m) => '它会把 ' + m[1] + ' ' + m[2] + (m[3] ? '（换成 SOL）' : '') + ' 发到洗衣店' + (m[4] ? '（' + m[4] + '）' : '') + '。你的 ' + m[5] + ' 会在第二笔交易里回来。'],
   [/^Laundry wallet, (.+) SOL$/, '洗衣店钱包，$1 SOL'],
   [/^(You got|You would get) (.+)$/, (m) => (m[1] === 'You got' ? '你得到了 ' : '你会得到 ') + m[2]],
   [/^Plain swap (.+), ([+−].+)$/, '普通兑换 $1，$2'],
@@ -602,8 +630,22 @@ export const PATTERNS = [
   [/^Closes by itself on (.+)\.$/, '将在 $1 自动平仓。'],
   [/^This loan account has other loans too\. Manage those in the$/, '这个贷款账户还有其他借款。请在'],
   // dryer: notes
-  [/^Approve it in your wallet\.( You’ll borrow (.+) USDC \(prices moved a little\)\.)?( Fee: (.+) SOL\.)?$/,
-    (m) => '请在钱包里确认。' + (m[1] ? '你将借 ' + m[2] + ' USDC（价格稍有变动）。' : '') + (m[3] ? '手续费：' + m[4] + ' SOL。' : '')],
+  // What a dryer transaction does (laundry.html, dryWhat): the action, then
+  // anything extra. The extras come off the end first, so they sit above the
+  // actions, and "puts in and borrows" sits above plain "puts in".
+  [/^(It .+\.) Fee: (\S+) SOL\.$/, (m, tr) => tr(m[1]) + '手续费：' + m[2] + ' SOL。'],
+  [/^(It .+\.) Prices moved a little\.$/, (m, tr) => tr(m[1]) + '价格稍有变动。'],
+  [/^It stakes (.+) SOL\.$/, '质押 $1 SOL。'],
+  [/^It unstakes (.+) SOL\.$/, '解除质押 $1 SOL。'],
+  [/^It withdraws (.+) SOL to your wallet\.$/, '提取 $1 SOL 到你的钱包。'],
+  [/^It soaks (.+) USDC\.$/, '浸泡 $1 USDC。'],
+  [/^It puts in (.+) (\S+) and borrows (.+) USDC\.$/, '存入 $1 $2，并借 $3 USDC。'],
+  [/^It puts in (.+) (\S+)\.$/, '存入 $1 $2。'],
+  [/^It borrows (.+) USDC\.$/, '借 $1 USDC。'],
+  [/^It (pays back (?:all you owe|.+? USDC))(?: and (takes out .+))?\.$/, (m) => zhPay(m[1]) + (m[2] ? '，并' + zhTake(m[2]) : '') + '。'],
+  [/^It (takes out .+)\.$/, (m) => zhTake(m[1]) + '。'],
+  [/^It boosts (.+) (\S+) to (.+)x\.$/, '把 $1 $2 放大到 $3 倍。'],
+  [/^It unboosts your (\S+)\.$/, '取消你的 $1 放大。'],
   [/^Boosted\. You hold (.+)x now\.$/, '已放大，你现在持有 $1 倍。'],
   [/^Stake at least (.+) SOL\. That’s the network’s minimum\.$/, '至少质押 $1 SOL。这是网络的最低要求。'],
   [/^Not enough SOL for the fee \((.+) SOL\)\.$/, 'SOL 不够付手续费（$1 SOL）。'],
@@ -613,6 +655,8 @@ export const PATTERNS = [
   [/^You already have a trade on (\S+)\. Close it first, or wait for its closing day\.$/, '你在 $1 上已经有一笔交易。请先平仓，或者等到期那天。'],
   [/^No (.+) put in here\.$/, '这里没有存入 $1。'],
   [/^Approve the trade in your wallet: a 2x (\S+) trade with (.+) SOL\.$/, '请在钱包里确认这笔交易：用 $2 SOL 做 2 倍 $1。'],
+  [/^It opens a 2x (\S+) trade with (.+) SOL\.$/, '用 $2 SOL 开一笔 2 倍 $1 交易。'],
+  [/^It closes your (\S+) trade\. You get USDC back\.$/, '平掉你的 $1 交易。你会收到 USDC。'],
   [/^Xtreme is on\. It closes by itself on (.+)\.$/, '极限已开启，将在 $1 自动平仓。'],
   [/^The trade is open, but auto close is off\.\s*(.*)$/, (m, tr) => '交易已开仓，但自动平仓没有开启。' + (m[1] ? tr(m[1]) : '')],
   [/^It closes by itself on (.+)\. You can close it any time under Your trades\.$/, '它会在 $1 自动平仓。你也可以随时在“你的交易”里平仓。'],
@@ -623,6 +667,8 @@ export const PATTERNS = [
   [/^(For staking your SOL\.|For borrowing\.|For your boost\.) More prizes tomorrow\.$/, (m, tr) => tr(m[1]) + '明天还有更多奖品。'],
   [/^\s*You got all (\d+) dryer prizes today\. More tomorrow\.$/, '今天的 $1 次烘干机奖品都领完了，明天再来。'],
   [/^For you and the friend who sent you\. Your first swap gets them (\d+) more\.$/, '奖励你和邀请你的朋友。你第一次兑换后，他们再得 $1 个。'],
+  // a wash's reason, then how it goes; a reason with no Chinese keeps the whole line English
+  [/^(.+?\.) (It is on its way|It will go out shortly|Your refund is on its way|Your refund will go out shortly)\.$/, (m, tr) => { const a = tr(m[1]); return a === m[1] ? null : a + GOING[m[2]]; }],
   // the washer's notes with amounts
   [/^Waiting for that to land on (.+?)(…)?$/, '等待它到达 $1$2'],
   [/^(\d+) in (\d+)$/, '$2 分之 $1'],

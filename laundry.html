@@ -289,7 +289,7 @@ button.tok:disabled .caret{display:none}
 .cplate{display:flex;align-items:center;gap:9px;padding:7px 12px 7px 9px;border:3px solid var(--ink);border-radius:14px;box-shadow:3px 3px 0 var(--ink);
   background:linear-gradient(135deg,#ffffff,#d3dae0 45%,#eef2f5 56%,#a9b4be)}
 .cgfx{position:relative;display:flex;align-items:center;gap:6px}
-.clabel{font-size:9px;font-weight:800;letter-spacing:.12em;line-height:1.25;text-transform:uppercase;color:var(--ink)}
+.clabel{font-size:9px;font-weight:800;letter-spacing:.12em;line-height:1.25;text-transform:uppercase;color:var(--ink);width:min-content;word-break:keep-all}
 .cprice{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--canary);border:2.5px solid var(--ink);
   box-shadow:2px 2px 0 var(--ink);font-family:"Bricolage Grotesque",Inter,sans-serif;font-weight:800;font-size:13px;letter-spacing:-.02em}
 .cslot{flex:none;width:30px;height:42px;border:3px solid var(--ink);border-radius:9px;background:linear-gradient(#f4f7f9,#c3ccd4);display:grid;place-items:center}
@@ -695,21 +695,21 @@ button.cprice:active{transform:translate(2px,2px);box-shadow:none}
   <section class="washer" id="washer" aria-label="Washing machine swap">
     <div class="field">
       <div class="frow">
-        <button class="tok" id="inbtn" type="button" aria-haspopup="dialog"><img id="inicon" alt=""><em id="insym">SOL</em>
+        <button class="tok" id="inbtn" type="button" aria-haspopup="dialog"><img id="inicon" alt=""><em id="insym" data-nozh>SOL</em>
           <svg class="caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5 L5 7 L8.5 3.5" fill="none" stroke="#14100e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <input class="amt" id="amt" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-label="Amount to pay">
       </div>
-      <div class="frow sub"><span class="rt bal" id="paybal" hidden><svg class="wal" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V5zM2.5 5 11 2.5V5" fill="none" stroke="#14100e" stroke-width="1.7" stroke-linejoin="round"/><circle cx="11" cy="9.3" r="1.1" fill="#14100e"/></svg><span id="paybaln"></span></span><span class="usd" id="inusd"></span></div>
+      <div class="frow sub"><span class="rt bal" id="paybal" hidden><svg class="wal" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h10a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V5zM2.5 5 11 2.5V5" fill="none" stroke="#14100e" stroke-width="1.7" stroke-linejoin="round"/><circle cx="11" cy="9.3" r="1.1" fill="#14100e"/></svg><span id="paybaln" data-nozh></span></span><span class="usd" id="inusd"></span></div>
       <button type="button" class="bringlink" id="bringlink" hidden>Just want SOL?</button>
     </div>
     <div class="mid" aria-hidden="true"><span><svg viewBox="0 0 14 14"><path d="M7 1 V12 M2.5 7.5 L7 12 L11.5 7.5" fill="none" stroke="#14100e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
     <div class="field" style="margin-top:8px">
       <div class="frow">
-        <button class="tok" id="outbtn" type="button" aria-haspopup="dialog"><img id="outicon" alt=""><em id="outsym">…</em>
+        <button class="tok" id="outbtn" type="button" aria-haspopup="dialog"><img id="outicon" alt=""><em id="outsym" data-nozh>…</em>
           <svg class="caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 3.5 L5 7 L8.5 3.5" fill="none" stroke="#14100e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="out dim" id="outamt">0</div>
       </div>
-      <div class="frow sub"><span class="rt"><span id="rate"></span><span id="impact"></span></span><span class="usd" id="outusd"></span></div>
+      <div class="frow sub"><span class="rt"><span id="rate" data-nozh></span><span id="impact"></span></span><span class="usd" id="outusd"></span></div>
     </div>
     <div class="range">
       <div class="rhead"><span class="flabel">Swap fee range</span><span class="rspan" id="rspan"></span></div>
@@ -718,8 +718,8 @@ button.cprice:active{transform:translate(2px,2px);box-shadow:none}
         <div class="rbar" id="rbar" aria-hidden="true"><i class="rlo"></i><i class="rhi"></i><b class="rmark"></b></div>
       </div>
       <div class="rends">
-        <div><b id="rmin">&nbsp;</b><small id="rminq">least</small></div>
-        <div class="right"><b id="rmax">&nbsp;</b><small id="rmaxq">most</small></div>
+        <div><b id="rmin" data-nozh>&nbsp;</b><small id="rminq">least</small></div>
+        <div class="right"><b id="rmax" data-nozh>&nbsp;</b><small id="rmaxq">most</small></div>
       </div>
     </div>
     <p class="rinse" id="rinse" hidden></p>
@@ -778,7 +778,7 @@ button.cprice:active{transform:translate(2px,2px);box-shadow:none}
       <div class="coinbox">
         <div class="cplate">
           <div class="cgfx"><button type="button" class="cprice" id="reroll" aria-label="Roll a new swap fee range">&cent;</button><span class="cslot"></span><b class="qcoin"></b></div>
-          <span class="clabel">Insert<br>quarter</span>
+          <span class="clabel">Insert quarter</span>
           <div class="cgfx"><span class="cbtn"></span><span class="ccup"></span></div>
         </div>
       </div>
@@ -1053,7 +1053,7 @@ function icon(el, t) {
   el.hidden = false;
   el.onerror = () => {
     el.hidden = true;
-    const s = document.createElement('span'); s.className = 'letter';
+    const s = document.createElement('span'); s.className = 'letter'; s.dataset.nozh = '';
     s.textContent = ((t && t.symbol) || '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 1).toUpperCase() || '?';
     el.after(s);
   };
@@ -1081,7 +1081,9 @@ async function boot() {
   requote();
   loadPops();
   if (acct.session()) { loadWins(); await refreshHold(); resumeWash(); }
-  if (GIFT && GIFT.carried) { GIFT.carried = false; showCard(showGift); }
+  // A carried prize is shown straight away: showCard holds every card back while
+  // a prize waits, so through it this one would wait behind itself and never show.
+  if (GIFT && GIFT.carried) { GIFT.carried = false; showGift(); }
   invitedCard();
 }
 
@@ -1282,10 +1284,14 @@ async function washLive(raw, lamports) {
   if (!acct.session()) { await connect(); return; }
   if (IN.evm) return washEvm(raw);
   const inTok = IN, outTok = OUT, range = ROLL;                        // fixed when Swap is pressed
-  const have = heldOf(inTok.mint);
-  if (have != null && Number(raw) / 10 ** (inTok.decimals || 0) > have) { note('Your wallet holds ' + amount(have) + ' ' + inTok.symbol + '.', true); return; }
-  setWashing(true); $('result').hidden = true;
+  const tooLittle = () => { const have = heldOf(inTok.mint); return have != null && Number(raw) / 10 ** (inTok.decimals || 0) > have; };
+  setWashing(true);
   try {
+    // What the wallet holds was read a while back, and it may have been topped up
+    // since: it is read again before anyone is told it is too little.
+    if (tooLittle()) await refreshHold(true);
+    if (tooLittle()) throw new Error('Your wallet holds ' + amount(heldOf(inTok.mint)) + ' ' + inTok.symbol + '.');
+    $('result').hidden = true;
     note('Setting up your wash…');
     const c = await api(API + '?q=commit', { headers: auth() });
     if (c.error) throw new Error(c.error);
@@ -1294,10 +1300,12 @@ async function washLive(raw, lamports) {
     if (p.error) throw new Error(p.error);
     keepJob(p.job);
     // what the wallet is about to show, so a plain transfer to the laundry is no surprise
-    note('Approve it in your wallet. It sends ' + amount(Number(raw) / 10 ** (inTok.decimals || 0)) + ' ' + inTok.symbol + (isSol(inTok) ? '' : ', swapped to SOL,')
-      + ' to the laundry' + (CFG.wallet ? ', ' + acct.short(CFG.wallet) : '') + '. Your ' + outTok.symbol + ' comes back in a second transaction.');
+    // (it goes with the call too: the pocket wallet's own card says the same words)
+    const what = 'It sends ' + amount(Number(raw) / 10 ** (inTok.decimals || 0)) + ' ' + inTok.symbol + (isSol(inTok) ? '' : ', swapped to SOL,')
+      + ' to the laundry' + (CFG.wallet ? ', ' + acct.short(CFG.wallet) : '') + '. Your ' + outTok.symbol + ' comes back in a second transaction.';
+    note('Approve it in your wallet. ' + what);
     let signed;
-    try { signed = await acct.approveTx(fromB64(p.tx)); }
+    try { signed = await acct.approveTx(fromB64(p.tx), what); }
     catch (e) {
       if (e && (e.code === 4001 || /reject|cancel|denied|declin|closed/i.test(String(e.message)))) { dropJob(p.job); throw new Error('Cancelled in your wallet. Nothing was taken.'); }
       // No clear answer: the wallet may have sent it anyway, so the wash is kept and checked on.
@@ -1316,11 +1324,22 @@ async function washLive(raw, lamports) {
 async function finishWash(job, extra) {
   let body = { job, ...(extra || {}) }, r = null;
   const until = Date.now() + 90e3;
+  let clear = false;
   for (;;) {
-    let got = null;
-    try { got = await fetch(API + '?q=wash', { method: 'POST', headers: { 'content-type': 'application/json', ...auth() }, body: JSON.stringify(body) }).then((x) => x.json()); }
-    catch {}
-    if (got) body = { job };                                 // the laundry has answered, so it has the payment
+    let got = null, code = 0;
+    try {
+      const x = await fetch(API + '?q=wash', { method: 'POST', headers: { 'content-type': 'application/json', ...auth() }, body: JSON.stringify(body) });
+      code = x.status; got = await x.json().catch(() => null);
+    } catch {}
+    // The payment goes with every ask until the laundry says it has it (waiting,
+    // live or final). An ask with no clear answer (none at all, or the laundry
+    // jammed or busy) may never have reached it, so while the payment is still
+    // in hand that counts as no answer and the ask goes again with it: a payment
+    // that was only signed lives nowhere but here. Any other answer is the
+    // laundry's own word, shown as it is and never asked again with the payment.
+    clear = Boolean(got) && code < 500 && code !== 408 && code !== 429;
+    if (got && (got.waiting || got.live || got.final)) body = { job };
+    else if (!clear && Object.keys(body).length > 1) got = null;
     r = got || { waiting: true };
     if (!r.waiting) break;
     if (r.error && WASHING) note(r.error);
@@ -1331,7 +1350,7 @@ async function finishWash(job, extra) {
   const k = jobs()[job];
   if (k && Date.now() - k.at < 30 * 60e3) setTimeout(resumeWash, 20000);
   return { error: r.waiting ? 'Your wash is still finishing. It carries on by itself and shows here when it is done.'
-    : 'The laundry hit a snag. Your wash is kept and finishes by itself.', explorer: r.explorer || null };
+    : (clear && r.error) || 'The laundry hit a snag. Your wash is kept and finishes by itself.', explorer: r.explorer || null };
 }
 // A wash paid for but not finished (the page closed mid-wash) is finished on
 // the next visit.
@@ -1566,6 +1585,7 @@ function tokenRow(t) {
   const chip = document.createElement('span'); chip.className = 'pchain'; chip.textContent = t.evm ? CHAINS[t.evm].short : 'Solana';
   s.appendChild(chip);
   const n = document.createElement('small');
+  s.dataset.nozh = n.dataset.nozh = '';                              // a token's own symbol and name: CN mode never swaps them (see zhText)
   n.textContent = t.evm ? (t.address ? t.name + ', ' + t.address.slice(0, 6) + '\u2026' + t.address.slice(-4) : t.name)
     : t.name + (t.liquidity != null && t.liquidity < 50000 ? ', thin liquidity' : '');
   d.append(s, n); b.append(wrap, d); icon(i, t);
@@ -1832,7 +1852,9 @@ function flushPops(leaving) {
     try {
       const r = await fetch(API + '?q=pops', { method: 'POST', keepalive: Boolean(leaving), headers: { 'content-type': 'application/json', ...auth() }, body: JSON.stringify({ n }) }).then((x) => x.json());
       if (r.error) throw new Error(r.error);
-      if (typeof r.added === 'number') POPS.total = (POPS.total || 0) + r.added;       // pops past the pace or the day's cap are not counted
+      // pops past the pace or the day's cap are not counted. A count that was never
+      // read is read now: adding to nothing would pass a few pops off as the lot.
+      if (typeof r.added === 'number') { if (POPS.total == null) loadPops(); else POPS.total += r.added; }
       else if (typeof r.pops === 'number') POPS.total = r.pops;
     } catch { if (!leaving) { POPS.n += n; POPS.t = setTimeout(flushPops, 8000); } }
     paintPops();
@@ -2154,6 +2176,7 @@ async function pull() {
   try {
     // pops still on their way to the server count toward this pull
     await flushPops(); if (POPS.n) await flushPops();
+    if (POPS.total == null) await loadPops();                // the count was never read (a first try that failed): read it now
     const have = (POPS.total || 0) + POPS.n;
     if (POPS.total == null) { vnote('Could not read your bubbles. Try again.', true); return; }
     if (have < V.price) { vnote('Pop ' + (V.price - have) + ' more bubbles to pull.', true); return; }
@@ -2335,7 +2358,7 @@ function paintBring() {
     for (const w of list.sort((a, b) => first(a) - first(b))) {
       const b = document.createElement('button'); b.type = 'button';
       if (w.info.icon && /^data:image\//.test(w.info.icon)) { const i = document.createElement('img'); i.alt = ''; i.src = w.info.icon; b.appendChild(i); }
-      b.append(w.info.name);
+      b.append(walletName(w));
       const t = document.createElement('small'); t.textContent = 'Pay from'; b.appendChild(t);
       b.addEventListener('click', () => pickEvm(w));
       box.appendChild(b);
@@ -2473,10 +2496,17 @@ addEventListener('laundry:wallet', () => { if (!$('bring').hidden) { BR.q = null
 const PAYEVM = { w: null, from: null, bal: null, chain: null };
 let PICKREJECT = null;
 const evmCoinOf = (c) => ({ mint: 'evm:' + c.key, evm: c.key, symbol: c.sym, name: c.sym + ' on ' + c.name, decimals: 18, icon: c.icon });
+// A name a wallet gave itself is shown as it is: CN mode never swaps it. The
+// page's own "Browser wallet" (see evmWallets) still goes into Chinese.
+function walletName(w) {
+  const s = document.createElement('span'); s.textContent = w.info.name;
+  if (w.info.rdns !== 'injected') s.dataset.nozh = '';
+  return s;
+}
 function walletButton(w, tag) {
   const b = document.createElement('button'); b.type = 'button';
   if (w.info.icon && /^data:image\//.test(w.info.icon)) { const i = document.createElement('img'); i.alt = ''; i.src = w.info.icon; b.appendChild(i); }
-  b.append(w.info.name);
+  b.append(walletName(w));
   const t = document.createElement('small'); t.textContent = tag; b.appendChild(t);
   return b;
 }
@@ -2569,6 +2599,10 @@ async function washEvm(raw) {
     const apOk = !ap || (token && lower(ap.to) === token && BigInt(ap.value) === 0n && Number(ap.chainId) === c.id && approveOk(ap, tx.to, wei));
     if (!depOk || !apOk) throw new Error('The bridge sent back something unexpected, so nothing was sent.');
     jobId = p.job; keepJob(jobId);
+    // A payment on another chain never runs out the way a Solana one does, and
+    // the laundry lets an unpaid wash go after 30 minutes. So the wallet is only
+    // asked while the wash is fresh: past 10 minutes it starts over, nothing sent.
+    const born = Date.now(), stillFresh = () => { if (Date.now() - born < 10 * 60e3) return; forget(); throw new Error('That took too long. Press Swap again.'); };
     note('Switching your wallet to ' + c.name + '…');
     try { await switchChain(w.provider, c); }
     catch (e) {
@@ -2582,6 +2616,7 @@ async function washEvm(raw) {
     const send = (t) => w.provider.request({ method: 'eth_sendTransaction', params: [{ from, to: t.to, data: t.data, value: '0x' + BigInt(t.value || 0).toString(16),
       chainId: c.hex, ...(t.gas ? { gas: '0x' + BigInt(t.gas).toString(16) } : {}) }] });
     const said = (e) => new Error(e && (e.code === 4001 || /reject|denied|cancel/i.test(String(e.message || ''))) ? 'Cancelled in your wallet. Nothing was taken.' : friendly(e));
+    stillFresh();
     if (ap) {
       note('Step 1 of 2: let Relay take exactly this ' + sym + '. Approve it in your wallet.');
       let h1;
@@ -2591,6 +2626,7 @@ async function washEvm(raw) {
       if (landed === 'failed') { forget(); throw new Error('The approval did not go through, so nothing was taken.'); }
       if (landed !== 'ok') { forget(); throw new Error('The approval is still on its way. Press Swap again in a minute.'); }
       if (!(await onChain())) { forget(); throw new Error(w.info.name + ' left ' + c.name + '. Switch it back and press Swap again.'); }
+      stillFresh();
       note('Step 2 of 2: approve the payment in your wallet.');
     } else note('Approve the payment in your wallet.');
     let hash;
@@ -2629,6 +2665,7 @@ function invitedCard() {
   if (!INVITED || acct.session()) return;
   INVITED = false;
   showCard(() => {
+    if (acct.session()) { hidePrize(); return; }             // signed in while this card waited its turn: on to the next one
     prizeView({ title: 'Lucky socks!', socks: true, amt: '300 bubbles', text: 'A friend sent you. Connect a wallet and you both get 300 bubbles.',
       ok: 'Connect wallet', no: 'Later', onOk: () => connect() });
     $('pok').focus({ preventScroll: true });
@@ -2799,6 +2836,8 @@ let XTR = null, XMINE = null, XCOIN = 'BTC', XMONTHS = 1;
 let RCOIN = 'JupSOL', REVERY = 'week', RTIMES = 4;
 const EVERY_WORD = { day: 'day', week: 'week', month: 'month' };
 const repeatName = (sym) => (((DRY && DRY.repeat && DRY.repeat.coins) || []).find((c) => c.sym === sym) || { name: sym }).name;
+// A repeat in one line: under its field and, word for word, where the wallet is asked to approve it.
+const repeatLine = (each, coin, every, times) => 'Puts in ' + amount(each * times) + ' USDC now. Buys ' + amount(each) + ' USDC of ' + repeatName(coin) + ' every ' + EVERY_WORD[every] + ', ' + times + ' times. First buy right away.';
 let DRY = null, DMINE = null, DIALK = 'stake', DBUSY = false, DREPAY = false, DINFO = false, DTAKE = null;
 const DCOIN = { borrow: 'SOL', boost: 'SOL' };
 const DIN = { repeat: '', soak: '', stake: '', put: '', get: '', boost: '', payback: '', takeout: '', xtreme: '' };
@@ -3200,7 +3239,7 @@ function previewDry() {
   if (DIALK === 'repeat') {
     const each = dnum(DIN.repeat), line = $('drline');
     label('drepeatgo', 'REPEAT', each > 0 ? each * RTIMES : 0, 'USDC');
-    if (line) line.textContent = each > 0 ? 'Puts in ' + amount(each * RTIMES) + ' USDC now. Buys ' + amount(each) + ' USDC of ' + repeatName(RCOIN) + ' every ' + EVERY_WORD[REVERY] + ', ' + RTIMES + ' times. First buy right away.' : '';
+    if (line) line.textContent = each > 0 ? repeatLine(each, RCOIN, REVERY, RTIMES) : '';
   }
   if (DIALK === 'borrow') {
     const c = DRY.coins[DCOIN.borrow], b = DMINE && DMINE.borrow; if (!c) return;
@@ -3243,50 +3282,108 @@ function previewDry() {
   if (rb) { const all = (x) => /^all$/i.test(String(x || '').trim()), pay = all(DIN.payback) || dnum(DIN.payback) > 0, take = all(DIN.takeout) || dnum(DIN.takeout) > 0; rb.textContent = pay && take ? 'PAY BACK AND TAKE OUT' : take ? 'TAKE OUT' : 'PAY BACK'; }
 }
 const dpost = (q, body) => api(DAPI + '?q=' + q, { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body: JSON.stringify(body) });
-// Approve in the wallet; a wallet that only signs hands it back for the dryer to send.
-async function approveAndSend(b64) {
+// A signed transaction's first signature is its id, in base58. With it the page
+// can watch a transaction it has handed over, whatever comes back.
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function sigOf(signed) {
+  const bytes = fromB64(signed).subarray(1, 65), d = [0];
+  for (const b of bytes) { let c = b; for (let i = 0; i < d.length; i++) { c += d[i] << 8; d[i] = c % 58; c = (c / 58) | 0; } while (c) { d.push(c % 58); c = (c / 58) | 0; } }
+  let out = ''; for (const b of bytes) { if (b === 0) out += '1'; else break; }
+  return out + d.reverse().map((x) => B58[x]).join('');
+}
+// Hands a signed transaction to the server to send. A no in the server's own
+// words means nothing moved. No clear answer (a dropped connection, a jam) is
+// not a no: it may have gone out, so it is watched by its signature (waitSig),
+// never called failed here.
+const UNSURE = new Set();
+async function handOver(url, body) {
+  let x = null, s = null;
+  try { x = await fetch(url, { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body: JSON.stringify(body) }); s = await x.json(); } catch {}
+  if (s && s.signature) return s.signature;
+  if (s && x.status >= 400 && x.status < 500) throw new Error(s.error || 'That didn’t go through. Nothing moved.');
+  const sig = sigOf(body.signed); UNSURE.add(sig);
+  return sig;
+}
+// Approve in the wallet; a wallet that only signs hands it back for the dryer to
+// send. `what` is the plain line for what it does: the pocket wallet's own card shows it.
+async function approveAndSend(b64, what) {
   let res;
-  try { res = await acct.approveTx(fromB64(b64)); }
+  try { res = await acct.approveTx(fromB64(b64), what); }
   catch (e) { throw new Error(/reject|cancel|denied|declin/i.test(String(e && e.message)) ? 'Cancelled. Nothing moved.' : (e && e.message) || 'Your wallet didn’t approve it.'); }
-  if (res.signature) return res.signature;
-  const s = await dpost('send', { signed: res.signed });
-  if (s.error) throw new Error(s.error);
-  return s.signature || null;
+  return res.signature || handOver(DAPI + '?q=send', { signed: res.signed });
 }
 // until: the block height after which the transaction can no longer land, so a
-// missing one is "expired" (nothing moved) rather than slow
+// missing one is "expired" (nothing moved) rather than slow. One handed over
+// with no clear answer back is watched twice as long, past its last block, and
+// if the network still never says, the page says it can't tell.
 async function waitSig(sig, until) {
   if (!sig) { await wait(4000); return 'confirmed'; }
-  for (let i = 0; i < 40; i++) {
+  const unsure = UNSURE.delete(sig);
+  for (let i = 0; i < (unsure ? 80 : 40); i++) {
     await wait(i ? 1500 : 800);
     const r = await fetch(DAPI + '?q=status&sig=' + encodeURIComponent(sig) + (until ? '&until=' + until : '')).then((x) => x.json()).catch(() => ({}));
     if (r.status === 'failed' || r.status === 'expired') return r.status;
     if (r.status === 'confirmed' || r.status === 'finalized') return 'confirmed';
   }
+  if (unsure) throw new Error('We can’t tell if that went through. Check your wallet before you try again.');
   return 'slow';
 }
 const plain = (e) => { const m = (e && e.message) || ''; return /Failed to fetch|Load failed|NetworkError|network error/i.test(m) ? 'Couldn’t reach the dryer. Check your connection and try again.' : m || 'Something went wrong. Try again.'; };
+// What a dryer transaction does, in one plain line: said in the note where the
+// wallet is asked, and shown on the pocket wallet's own card. Amounts are the
+// ones typed, with every digit (amount() rounds for show).
+const exact = (v) => Number(v).toLocaleString(undefined, { maximumFractionDigits: 9 });
+function dryWhat(op, b) {
+  const coin = () => coinShort(b.coin);
+  if (op === 'stake') return 'It stakes ' + exact(b.sol) + ' SOL.';
+  if (op === 'unstake' || op === 'withdrawStake') {
+    const x = ((DMINE && DMINE.stakes) || []).find((k) => k.address === b.stake);
+    if (op === 'unstake') return x ? 'It unstakes ' + exact(x.lamports / LAMPORTS) + ' SOL.' : 'It unstakes this stake.';
+    return x ? 'It withdraws ' + exact(x.lamports / LAMPORTS) + ' SOL to your wallet.' : 'It withdraws this stake to your wallet.';
+  }
+  if (op === 'soak') return 'It soaks ' + exact(b.usdc) + ' USDC.';
+  if (op === 'unsoak') return 'It takes out all your soaking USDC.';
+  if (op === 'repeat') return repeatLine(Number(b.each), b.coin, b.every, b.times);
+  if (op === 'unrepeat') return 'It stops this repeat.';
+  if (op === 'borrow') {
+    const put = Number(b.amount) > 0, get = Number(b.usdc) > 0;
+    return put && get ? 'It puts in ' + exact(b.amount) + ' ' + coin() + ' and borrows ' + exact(b.usdc) + ' USDC.'
+      : put ? 'It puts in ' + exact(b.amount) + ' ' + coin() + '.' : 'It borrows ' + exact(b.usdc) + ' USDC.';
+  }
+  if (op === 'repay') {
+    const pay = b.usdc === 'max' ? 'pays back all you owe' : Number(b.usdc) > 0 ? 'pays back ' + exact(b.usdc) + ' USDC' : '';
+    const take = b.amount === 'max' ? 'takes out all your ' + coin() : Number(b.amount) > 0 ? 'takes out ' + exact(b.amount) + ' ' + coin() : '';
+    return 'It ' + [pay, take].filter(Boolean).join(' and ') + '.';
+  }
+  if (op === 'boost') return 'It boosts ' + exact(b.amount) + ' ' + coin() + ' to ' + DRY.leverage + 'x.';
+  if (op === 'unboost') return 'It unboosts your ' + coin() + '.';
+  return '';
+}
 async function dryDo(op, body, done, after) {
   if (DBUSY) return;
   let landed = false;
+  const say = dryWhat(op, body);                             // read now, while the row that was tapped still stands for what it does
   DBUSY = true; $('dryer').classList.add('busy');
   for (const b of $('dpanel').querySelectorAll('button')) b.disabled = true;
   try {
     dnote('Checking it with the network…');
     let r = await dpost('build', { op, ...body });
     if (r.needSetup) {
-      dnote('One time only: set up your loan account. Approve it in your wallet.');
+      const setup = 'One time only: set up your loan account.';
+      dnote(setup + ' Approve it in your wallet.');
       const s = await dpost('build', { op: 'setup' });
       if (!s.tx) throw new Error(s.error || 'Couldn’t set up your loan account.');
-      const st = await waitSig(await approveAndSend(s.tx), s.until);
+      const st = await waitSig(await approveAndSend(s.tx, setup), s.until);
       if (st === 'failed' || st === 'expired') throw new Error('The setup didn’t go through. Nothing moved.');
       dnote('Set up. Now the boost: checking it with the network…');
       await wait(1500);
       r = await dpost('build', { op, ...body });
     }
     if (!r.tx) throw new Error(r.error || 'Something went wrong. Try again.');
-    dnote('Approve it in your wallet.' + (r.usdc ? ' You’ll borrow ' + amount(r.usdc) + ' USDC (prices moved a little).' : '') + (r.fee ? ' Fee: ' + amount(r.fee.sol) + ' SOL.' : ''));
-    const sig = await approveAndSend(r.tx);
+    // what it does, the amount (the server's own, when a price tick trimmed the borrow) and the fee
+    const what = [r.usdc ? dryWhat(op, { ...body, usdc: String(r.usdc) }) + ' Prices moved a little.' : say, r.fee ? 'Fee: ' + amount(r.fee.sol) + ' SOL.' : ''].filter(Boolean).join(' ');
+    dnote(['Approve it in your wallet.', what].filter(Boolean).join(' '));
+    const sig = await approveAndSend(r.tx, what);
     dnote('Sent. Waiting for the network…');
     const st = await waitSig(sig, r.until);
     const link = sig ? 'https://solscan.io/tx/' + sig : null;
@@ -3312,8 +3409,8 @@ async function dryDo(op, body, done, after) {
 // and handed to Jupiter's keeper, which adds its own signature and sends it.
 // Then the close for the closing day is made, signed here (not sent) and kept.
 const xpost = (q, body) => api(XAPI + '?q=' + q, { method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body: JSON.stringify(body) });
-async function xSign(b64) {
-  try { return await acct.signOnly(fromB64(b64)); }
+async function xSign(b64, what) {
+  try { return await acct.signOnly(fromB64(b64), what); }
   catch (e) { throw new Error(/reject|cancel|denied|declin/i.test(String(e && e.message)) ? 'Cancelled. Nothing moved.' : (e && e.message) || 'Your wallet didn’t approve it.'); }
 }
 async function xdo(fn) {
@@ -3339,11 +3436,10 @@ function xtremeOpen() {
     const r = await xpost('open', { coin, sol: String(v) });
     if (!r.tx) throw new Error(r.error || 'Something went wrong. Try again.');
     dnote('Approve the trade in your wallet: a 2x ' + coin + ' trade with ' + amount(v) + ' SOL.');
-    const signed = await xSign(r.tx);
+    const signed = await xSign(r.tx, 'It opens a 2x ' + coin + ' trade with ' + amount(v) + ' SOL.');
     dnote('Sent. Waiting for the network…');
-    const s = await xpost('relay', { signed, action: 'increase-position' });
-    if (!s.signature) throw new Error(s.error || 'That didn’t go through. Nothing moved.');
-    const st = await waitSig(s.signature, r.until), link = 'https://solscan.io/tx/' + s.signature;
+    const sig = await handOver(XAPI + '?q=relay', { signed, action: 'increase-position' });
+    const st = await waitSig(sig, r.until), link = 'https://solscan.io/tx/' + sig;
     if (st === 'failed' || st === 'expired') { dnote('That didn’t go through. Nothing moved.', true, link); return false; }
     DIN.xtreme = '';
     // the auto close; a hiccup gets one more try before saying so
@@ -3375,7 +3471,7 @@ async function xtremeArm(coin, months, link) {
     await wait(4000);
   }
   if (!r.tx) throw new Error(r.error || 'Couldn’t set up the auto close.');
-  const signed = await xSign(r.tx);
+  const signed = await xSign(r.tx, 'It turns on auto close. It only closes this trade, on its day.');
   const a = await xpost('arm', { id: r.id, signed });
   if (!a.ok) throw new Error(a.error || 'Couldn’t keep the auto close.');
   dnote('Xtreme is on. It closes by itself on ' + fmtDay(a.dueAt) + '.', false, link);
@@ -3387,11 +3483,10 @@ function xtremeClose(coin) {
     const r = await xpost('close', { coin });
     if (!r.tx) throw new Error(r.error || 'Something went wrong. Try again.');
     dnote('Approve the close in your wallet. You get USDC back.');
-    const signed = await xSign(r.tx);
+    const signed = await xSign(r.tx, 'It closes your ' + coin + ' trade. You get USDC back.');
     dnote('Sent. Waiting for the network…');
-    const s = await xpost('relay', { signed, action: 'decrease-position', coin });
-    if (!s.signature) throw new Error(s.error || 'That didn’t go through. Nothing moved.');
-    const st = await waitSig(s.signature, r.until), link = 'https://solscan.io/tx/' + s.signature;
+    const sig = await handOver(XAPI + '?q=relay', { signed, action: 'decrease-position', coin });
+    const st = await waitSig(sig, r.until), link = 'https://solscan.io/tx/' + sig;
     if (st === 'failed' || st === 'expired') { dnote('That didn’t go through. Nothing moved.', true, link); return false; }
     dnote(st === 'slow' ? 'Sent. It can take a minute to show.' : 'Closed. Your USDC is in your wallet.', false, link);
     if (st !== 'slow') xCard('Trade closed', coin, 'What’s left is in your wallet as USDC.');

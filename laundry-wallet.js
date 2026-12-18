@@ -2,7 +2,7 @@
 // page when the signed-in wallet changes. Signing in only signs a sentence and
 // never moves funds. The one thing that can move funds is approveTx, and only
 // through the wallet's own approval screen. The wallet plumbing is in wallet.js.
-import { connect, session, signOut, short, onWallets, choices, isPhone, iconFor, approveTx, signOnly,
+import { connect, session, signOut, short, onWallets, choices, isPhone, iconFor, approveTx as walletApprove, signOnly as walletSign,
   LOCAL_ID, LOCAL_NAME, localWallet, localSecret, localWords, createLocalWallet, forgetLocalWallet, setLocalApprover } from './wallet.js';
 
 const $ = (id) => document.getElementById(id);
@@ -39,19 +39,20 @@ function paintPicker() {
   const { have, missing } = choices();
   const phone = isPhone();
   box.innerHTML = '';
-  const row = (tag, name, icon, label) => {
+  const row = (tag, name, icon, label, theirs) => {
     const el = document.createElement(tag);
     el.className = 'wrow';
     if (tag === 'button') el.type = 'button';
     if (icon) { const i = document.createElement('img'); i.src = icon; i.alt = ''; i.width = 20; i.height = 20; el.appendChild(i); }
     const n = document.createElement('span'); n.className = 'wname'; n.textContent = name; el.appendChild(n);
+    if (theirs) n.dataset.nozh = '';                         // a name a wallet gave itself: CN mode never swaps it
     if (label) { const t = document.createElement('small'); t.className = 'wtag'; t.textContent = label; el.appendChild(t); }
     box.appendChild(el);
     return el;
   };
   const lw = localWallet();
   if (lw) row('button', LOCAL_NAME, '/pocket-wallet.svg', short(lw.address)).addEventListener('click', () => walletConnect(LOCAL_ID));
-  for (const w of have) row('button', w.name, w.icon || iconFor(w.name)).addEventListener('click', () => walletConnect(w.id));
+  for (const w of have) row('button', w.name, w.icon || iconFor(w.name), null, true).addEventListener('click', () => walletConnect(w.id));
   for (const c of missing) {
     if (c.note) {
       const b = row('button', c.name, c.icon);
@@ -130,7 +131,7 @@ function paintLocal() {
   }
   if (!usingLocal()) { box.hidden = true; box.innerHTML = ''; return; }
   let h = '<b class="lhead">Your pocket wallet</b>'
-    + '<code class="laddr">' + esc(lw.address) + '</code>'
+    + '<code class="laddr" data-nozh>' + esc(lw.address) + '</code>'
     + '<button type="button" class="lbtn" id="lcopyaddr">Copy address</button>'
     + '<p class="lsmall">Send SOL to this address to fill it. Keep only laundry money here, not savings.</p>';
   h += '<input class="lto" id="lto" placeholder="Your main wallet address" autocomplete="off" spellcheck="false" aria-label="Wallet to send everything to">'
@@ -159,11 +160,13 @@ function paintLocal() {
     LSTATE.remove = false; LSTATE.key = false; forgetLocalWallet(); paintWallet(); told({ signedIn: false });
   });
 }
-// The 12 words, numbered in order (or the key, for a wallet made before words)
+// The 12 words, numbered in order (or the key, for a wallet made before words).
+// data-nozh fences them, and the address above, off from CN mode: a recovery
+// word that reads like a word on the page must still be shown as it is.
 function secretBlock() {
   const w = localWords();
-  if (!w) return '<code class="lkey">' + esc(localSecret()) + '</code><button type="button" class="lbtn" id="lcopykey">Copy key</button>';
-  return '<ol class="lwords">' + w.split(' ').map((x) => '<li>' + esc(x) + '</li>').join('') + '</ol><button type="button" class="lbtn" id="lcopykey">Copy words</button>';
+  if (!w) return '<code class="lkey" data-nozh>' + esc(localSecret()) + '</code><button type="button" class="lbtn" id="lcopykey">Copy key</button>';
+  return '<ol class="lwords" data-nozh>' + w.split(' ').map((x) => '<li>' + esc(x) + '</li>').join('') + '</ol><button type="button" class="lbtn" id="lcopykey">Copy words</button>';
 }
 function wireSecret() { const b = $('lcopykey'); if (b) b.addEventListener('click', (e) => copy(localWords() || localSecret(), e.currentTarget)); }
 const lnote = (t) => { LSTATE.note = t; const n = $('lnote'); if (n) { n.textContent = t; n.hidden = !t; } };
@@ -196,8 +199,11 @@ async function sendEverything(to) {
       const r = await lpost({ op: 'sendall', to });
       if (r.done && sent) { lnote('All sent.'); break; }
       if (!r.tx) throw new Error(r.error || 'Something went wrong. Try again.');
-      lnote(r.more ? 'Approve it. It sends ' + (r.coinsLeft > r.coins ? r.coins + ' of your ' + r.coinsLeft + ' coins' : 'your coins') + ' to ' + short(to) + '. The SOL goes last.' : 'Approve it: it sends all your SOL, about ' + r.sol + ', to ' + short(to) + '.');
-      const { signed } = await approveTx(toB64(r.tx));
+      // what this step does: said in the note and, with the call, on the wallet's own card
+      const what = r.more ? 'It sends ' + (r.coinsLeft > r.coins ? r.coins + ' of your ' + r.coinsLeft + ' coins' : 'your coins') + ' to ' + short(to) + '. The SOL goes last.'
+        : 'It sends all your SOL, about ' + r.sol + ', to ' + short(to) + '.';
+      lnote('Approve it. ' + what);
+      const { signed } = await approveTx(toB64(r.tx), what);
       const s = await fetch('/api/dryer?q=send', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session().session }, body: JSON.stringify({ signed }) }).then((x) => x.json());
       if (s.error) throw new Error(s.error);
       lnote('Sent. Waiting for the network…');
@@ -211,12 +217,20 @@ async function sendEverything(to) {
   finally { LSTATE.busy = false; if ($('lsend')) $('lsend').disabled = false; told({ refresh: true }); }
 }
 // The pocket wallet has no approval screen of its own, so the page asks: what
-// the transaction does (the page's own note, said just before), then Approve.
+// the transaction does, then Approve. Whoever asks says what it does with the
+// call itself, approveTx(bytes, what), and the card shows that sentence and
+// nothing read back from the page. So it is never blank, never left over from
+// another action, and CN mode swaps it like any other text. The wallet asks
+// before the call hands back (wallet.js, localSignTx), so the sentence is held
+// only for that moment and two calls can never trade theirs.
+let SAYS = '';
+const saying = (fn) => (bytes, what) => { SAYS = String(what || ''); try { return fn(bytes); } finally { SAYS = ''; } };
+const approveTx = saying(walletApprove), signOnly = saying(walletSign);
 setLocalApprover(() => new Promise((done) => {
-  const what = ['lnote', 'dnote', 'note'].map((id) => $(id)).find((n) => n && !n.hidden && /approve/i.test(n.textContent || ''));
+  const what = SAYS || 'This sends a transaction from your pocket wallet.';
   const card = document.createElement('div');
   card.className = 'lapprove'; card.id = 'lapprove'; card.setAttribute('role', 'dialog'); card.setAttribute('aria-modal', 'true'); card.setAttribute('aria-label', 'Approve with your pocket wallet');
-  card.innerHTML = '<div class="lcard"><b>Approve with your pocket wallet?</b><p>' + esc(what ? what.textContent.replace(/^Approve it( in your wallet)?[.:]\s*/i, '') : 'This sends a transaction from your pocket wallet.') + '</p>'
+  card.innerHTML = '<div class="lcard"><b>Approve with Your Pocket Wallet?</b><p>' + esc(what) + '</p>'
     + '<div class="lrow"><button type="button" class="lbtn" id="lno">Cancel</button><button type="button" class="lbtn dark" id="lyes">Approve</button></div></div>';
   document.body.appendChild(card);
   const finish = (yes) => { card.remove(); document.removeEventListener('keydown', key); done(yes); };
