@@ -100,7 +100,8 @@ button{font:inherit;color:inherit}
 .burger[aria-expanded="true"] i:nth-child(3){transform:translateY(-9px) rotate(-45deg)}
 .burger:active{transform:rotate(3deg) translate(2px,2px);box-shadow:none}
 .menu{position:absolute;right:0;top:calc(100% + 10px);width:240px;display:flex;flex-direction:column;gap:8px;background:var(--paper);
-  border:3px solid var(--ink);border-radius:18px;box-shadow:var(--sh);padding:10px}
+  border:3px solid var(--ink);border-radius:18px;box-shadow:var(--sh);padding:10px;
+  max-height:calc(100svh - 124px);overflow-y:auto;overscroll-behavior:contain}
 .mi{display:flex;align-items:center;gap:9px;width:100%;background:var(--white);border:2.5px solid var(--ink);border-radius:12px;padding:9px 12px;
   font-weight:800;font-size:14px;color:var(--ink);text-decoration:none;text-align:left;cursor:pointer}
 .mi img{width:24px;height:24px;border-radius:7px;background:#000;border:2px solid var(--ink)}
@@ -124,36 +125,38 @@ a.mi:hover,button.mi:hover{background:var(--canary)}
 .mi.wbtn:hover{background:#2a2420}
 .wpick{display:flex;flex-direction:column;gap:6px}
 .wpick[hidden]{display:none}
-.wpick .wrow{display:flex;align-items:center;gap:9px;width:100%;background:var(--white);border:2.5px solid var(--ink);border-radius:12px;padding:8px 12px;
+.wpick .wrow{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;background:var(--white);border:2.5px solid var(--ink);border-radius:12px;padding:8px 12px;
   font-family:inherit;font-weight:800;font-size:14px;color:var(--ink);text-decoration:none;text-align:left;cursor:pointer}
 .wpick .wrow:hover{background:var(--canary)}
 .wpick img{width:22px;height:22px;border-radius:6px;flex:none}
 .wpick .wname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wpick .wtag{flex:none;margin-left:auto;font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
-.wpick .wnote{margin:0;font-size:12px;font-weight:600;line-height:1.4;color:var(--ink);background:var(--white);border:2.5px dashed var(--ink);border-radius:12px;padding:8px 10px}
+.wpick .wtag{flex:none;margin-left:auto;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+.wpick .wnote{margin:0;font-size:13px;font-weight:600;line-height:1.4;color:var(--ink);background:var(--white);border:2.5px dashed var(--ink);border-radius:12px;padding:8px 10px}
 .mi.wnew[hidden]{display:none}
 /* the laundry wallet: made in this browser, its key never leaves it */
-.lwal{display:flex;flex-direction:column;gap:7px;background:var(--white);border:2.5px solid var(--ink);border-radius:12px;padding:10px;font-size:12px;font-weight:600;line-height:1.4;color:var(--ink)}
+.lwal{display:flex;flex-direction:column;gap:7px;background:var(--white);border:2.5px solid var(--ink);border-radius:12px;padding:10px;font-size:13px;font-weight:600;line-height:1.4;color:var(--ink)}
 .lwal[hidden]{display:none}
 .lwal p{margin:0}
-.lwal .lhead{font-size:13px;font-weight:800}
-.lwal .lsub{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);margin-top:4px}
-.lwal .lsmall{font-size:11.5px;color:var(--ink-2)}
+.lwal .lhead{font-size:15px;font-weight:800}
+.lwal .lsub{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2);margin-top:4px}
+.lwal .lsmall{font-size:13px;color:var(--ink-2)}
 .lwal .lsmall.warn{color:var(--bad)}
-.lwal code{display:block;font:600 11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;background:var(--paper);border:2px solid var(--ink);border-radius:8px;padding:6px 7px;user-select:all}
+.lwal code{display:block;font:600 12px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;background:var(--paper);border:2px solid var(--ink);border-radius:8px;padding:6px 7px;user-select:all}
 .lwal .lkey{background:#FFF0F0;border-style:dashed}
 .lwal .lwords{margin:0;padding:6px 6px 6px 8px;list-style:none;counter-reset:w;display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;background:#FFF0F0;border:2px dashed var(--ink);border-radius:8px;user-select:all}
 .lwal .lwords li{counter-increment:w;font:700 12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
 .lwal .lwords li::before{content:counter(w) ".";display:inline-block;width:25px;color:var(--ink-2);font-weight:600}
-.lwal .lto{width:100%;box-sizing:border-box;font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;border:2px solid var(--ink);border-radius:8px;padding:7px;background:var(--paper);color:var(--ink)}
+.lwal .lto{width:100%;box-sizing:border-box;min-height:44px;font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace;border:2px solid var(--ink);border-radius:8px;padding:7px 9px;background:var(--paper);color:var(--ink)}
+.lwal .lto::placeholder{font-family:Inter,system-ui,-apple-system,sans-serif;color:var(--ink-2);opacity:1}
 .lwal .lnote{font-weight:700}
-.lbtn{font:inherit;font-size:12px;font-weight:800;border:2.5px solid var(--ink);border-radius:10px;padding:7px 10px;background:var(--white);color:var(--ink);cursor:pointer}
+.lbtn{font:inherit;font-size:14px;font-weight:800;border:2.5px solid var(--ink);border-radius:10px;padding:8px 14px;min-height:44px;background:var(--white);color:var(--ink);cursor:pointer}
 .lbtn:hover{background:var(--canary)}
 .lbtn.dark{background:var(--ink);color:var(--paper)}
 .lbtn.warn{background:var(--bad);color:#fff}
 .lbtn:disabled{opacity:.5;cursor:default}
 .lapprove{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:16px;background:rgba(20,16,14,.55)}
-.lapprove .lcard{width:min(340px,100%);display:flex;flex-direction:column;gap:10px;background:var(--paper);border:3px solid var(--ink);border-radius:16px;padding:16px;box-shadow:0 6px 0 var(--ink);font-size:14px;font-weight:600;line-height:1.4;color:var(--ink)}
+.lapprove .lcard{width:min(340px,100%);display:flex;flex-direction:column;gap:10px;background:var(--paper);border:3px solid var(--ink);border-radius:16px;padding:16px;box-shadow:0 6px 0 var(--ink);font-size:15px;font-weight:600;line-height:1.45;color:var(--ink)}
+.lapprove .lcard b{font-size:17px;line-height:1.3}
 .lapprove .lcard p{margin:0}
 .lapprove .lrow{display:flex;gap:8px;justify-content:flex-end}
 .wstate{font-size:12px;font-weight:700;color:var(--ink);background:var(--white);border:2.5px solid var(--ink);border-radius:10px;padding:6px 9px}
@@ -389,8 +392,7 @@ button.cprice:active{transform:translate(2px,2px);box-shadow:none}
 .howcard .brgo:disabled{opacity:.55;cursor:default}
 .picon{position:relative;flex:none;display:inline-flex}
 .prow .pbadge{position:absolute;right:-4px;bottom:-3px;width:15px;height:15px;border-radius:50%;border:1.5px solid var(--ink);background:var(--white)}
-.pchain{display:inline-block;margin-left:6px;vertical-align:2px;font-size:9.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;
-  border:1.5px solid var(--ink);border-radius:5px;padding:0 4px;background:var(--paper);color:var(--ink-2);line-height:1.5}
+.pchain{display:inline-block;margin-left:7px;vertical-align:1px;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
 .pchains{margin-top:10px}
 .pchains div{display:grid;grid-template-columns:repeat(5,1fr);gap:clamp(3px,1.2vw,5px)}
 .pchains button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;background:var(--white);border:2.5px solid transparent;border-radius:12px;padding:7px 1px 6px;
@@ -436,7 +438,7 @@ button.cprice:active{transform:translate(2px,2px);box-shadow:none}
 .pcard{width:min(420px,100%);max-height:min(620px,90svh);display:flex;flex-direction:column;background:var(--paper);border:4px solid var(--ink);border-radius:22px;box-shadow:var(--sh);padding:14px}
 .phead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .phead b{font-family:"Bricolage Grotesque",Inter,sans-serif;font-size:22px}
-.x{width:34px;height:34px;border-radius:10px;border:3px solid var(--ink);background:var(--white);font-weight:800;font-size:18px;cursor:pointer;line-height:1}
+.x{width:44px;height:44px;border-radius:12px;border:3px solid var(--ink);background:var(--white);font-weight:800;font-size:20px;cursor:pointer;line-height:1}
 .psearch{width:100%;border:3px solid var(--ink);border-radius:12px;padding:11px 12px;font:inherit;font-size:16px;background:var(--white);outline:none}
 .psearch:focus{box-shadow:0 0 0 3px var(--canary)}
 .plist{overflow:auto;margin-top:10px;display:flex;flex-direction:column;gap:6px}
@@ -451,7 +453,8 @@ button.cprice:active{transform:translate(2px,2px);box-shadow:none}
 .prow img{width:30px;height:30px;border-radius:50%;flex:none;background:var(--paper)}
 .prow b{display:block;font-size:15px}
 .prow small{display:block;font-size:12px;color:var(--ink-2);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.prow .ck{margin-left:auto;font-size:11px;font-weight:800;border:2px solid var(--ink);border-radius:6px;padding:0 5px;background:var(--mint)}
+.prow .ck{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:800;color:var(--ink)}
+.prow .ck::before{content:'';width:9px;height:9px;border-radius:3px;border:1.5px solid var(--ink);background:var(--mint)}
 .pempty{font-size:13px;font-weight:600;color:var(--ink-2);padding:10px 4px}
 
 /* ---------- the vending machine ---------- */

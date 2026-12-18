@@ -119,18 +119,18 @@ function paintLocal() {
   const lw = localWallet();
   // just made: the backup step, before anything else
   if (lw && LSTATE.backup) {
-    box.innerHTML = '<b class="lhead">Save your 12 words</b>'
+    box.innerHTML = '<b class="lhead">Save Your 12 Words</b>'
       + '<p>These words are the only way to open this wallet anywhere else. Anyone who has them can take what’s inside. We never see them and can’t get them back for you.</p>'
       + secretBlock()
       + '<p class="lsmall">Write them down in order, or keep them in a password manager. Phantom, Solflare and Backpack can open this wallet with “Import recovery phrase”.</p>'
-      + '<button type="button" class="lbtn dark" id="lsaved">I saved them</button>';
+      + '<button type="button" class="lbtn dark" id="lsaved">All saved</button>';
     box.hidden = false;
     wireSecret();
     $('lsaved').addEventListener('click', async () => { LSTATE.backup = false; await walletConnect(LOCAL_ID); });
     return;
   }
   if (!usingLocal()) { box.hidden = true; box.innerHTML = ''; return; }
-  let h = '<b class="lhead">Your pocket wallet</b>'
+  let h = '<b class="lhead">Your Pocket Wallet</b>'
     + '<code class="laddr" data-nozh>' + esc(lw.address) + '</code>'
     + '<button type="button" class="lbtn" id="lcopyaddr">Copy address</button>'
     + '<p class="lsmall">Send SOL to this address to fill it. Keep only laundry money here, not savings.</p>';
@@ -138,14 +138,16 @@ function paintLocal() {
     + '<button type="button" class="lbtn dark" id="lsend"' + (LSTATE.busy ? ' disabled' : '') + '>Send everything</button>'
     + '<p class="lsmall">Take things out of the dryer first. Stakes, loans and boosts stay put.</p>'
     + '<p class="lnote" id="lnote"' + (LSTATE.note ? '' : ' hidden') + '>' + esc(LSTATE.note) + '</p>';
-  const what = localWords() ? 'recovery words' : 'secret key';
+  const what = localWords() ? 'words' : 'key';
   h += LSTATE.key
     ? '<p class="lsub">' + (localWords() ? 'Recovery words' : 'Secret key') + '</p>' + secretBlock() + '<button type="button" class="lbtn" id="lhidekey">Hide ' + what + '</button>'
     : '<button type="button" class="lbtn" id="lshowkey">Show ' + what + '</button>';
   h += LSTATE.remove
-    ? '<p class="lsmall warn">Remove it from this browser? Only do this if it’s empty or you saved your words. Without them, what’s inside is gone for good.</p>'
-      + '<button type="button" class="lbtn warn" id="lremoveyes">Yes, remove it</button><button type="button" class="lbtn" id="lremoveno">Keep it</button>'
-    : '<button type="button" class="lbtn" id="lremove">Remove from this browser</button>';
+    ? '<p class="lsmall warn">' + (localWords()
+        ? 'Remove it from this browser? Only do this if it’s empty or you saved your words. Without them, what’s inside is gone for good.'
+        : 'Remove it from this browser? Only do this if it’s empty or you saved the key. Without the key, what’s inside is gone for good.') + '</p>'
+      + '<button type="button" class="lbtn warn" id="lremoveyes">Remove</button><button type="button" class="lbtn" id="lremoveno">Keep it</button>'
+    : '<button type="button" class="lbtn" id="lremove">Remove wallet</button>';
   const keep = $('lto') ? $('lto').value : '';
   box.innerHTML = h; box.hidden = false;
   $('lto').value = keep;
@@ -154,7 +156,8 @@ function paintLocal() {
   if ($('lshowkey')) $('lshowkey').addEventListener('click', () => { LSTATE.key = true; paintLocal(); });
   if ($('lhidekey')) $('lhidekey').addEventListener('click', () => { LSTATE.key = false; paintLocal(); });
   wireSecret();
-  if ($('lremove')) $('lremove').addEventListener('click', () => { LSTATE.remove = true; paintLocal(); });
+  // the menu can scroll on a short screen: bring the question and its buttons into view
+  if ($('lremove')) $('lremove').addEventListener('click', () => { LSTATE.remove = true; paintLocal(); $('lremoveno').scrollIntoView({ block: 'nearest' }); });
   if ($('lremoveno')) $('lremoveno').addEventListener('click', () => { LSTATE.remove = false; paintLocal(); });
   if ($('lremoveyes')) $('lremoveyes').addEventListener('click', () => {
     LSTATE.remove = false; LSTATE.key = false; forgetLocalWallet(); paintWallet(); told({ signedIn: false });
