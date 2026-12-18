@@ -10,8 +10,10 @@
 //   3. wash    Once that payment is on chain, the server reads it back, checks
 //              who paid, how much, and for which wash, draws the cycle from the
 //              committed seed, and pays the result out of the laundry wallet in
-//              the token the player picked. If the payout cannot start, the
-//              payment goes back. The seed is revealed with the result.
+//              the token the player picked. Once drawn the wash stands: if the
+//              swap into that token cannot go through, the result is paid in
+//              SOL instead. Only a payment that came in short, which is never
+//              drawn, goes back. The seed is revealed with the result.
 // The odds and the draw live in laundry-core.js, which the page links as C0de,
 // so the odds a player reads are the odds this file draws from.
 //
@@ -21,7 +23,7 @@
 import crypto from 'crypto';
 import { put, head, get } from '@vercel/blob';
 import { CYCLES, RANGE, validRange, washCycle, seedHash, GIFT_BANDS, GIFTS, giftCents, VEND, VEND_COLLECTIONS, vendDraw } from '../laundry-core.js';
-import { SOL_MINT, ATA_RENT, quotePair, prices, tokenInfo } from '../laundry-swap.js';
+import { SOL_MINT, ATA_RENT, MEMO_PROGRAM, quotePair, prices, tokenInfo } from '../laundry-swap.js';
 import { FEE_WALLET as DRY_FEE_WALLET, PRIZE_MIN_USD } from '../dryer-core.js';
 
 // The laundry's own ledger. Until 2026-09-29 it lived inside a shared one
@@ -415,6 +417,9 @@ async function maxNow() {
 
 // ---------------- live washes, paid from the player's wallet ----------------
 const memoFor = (id) => 'laundry:' + id;
+// The Memo program, in both its versions: a payment names its wash in an
+// instruction to one of them.
+const MEMO_PROGRAMS = [MEMO_PROGRAM, 'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo'];
 // A wash still waiting on its payment: one from another chain for 30 minutes,
 // one on Solana while its payment is known or for 3 minutes.
 const liveJob = (j) => j.v === 2 && j.state === 'awaiting' && (j.kind === 'evm' ? Date.now() - Date.parse(j.at) < 30 * 60e3 : Boolean(j.paySig) || Date.now() - Date.parse(j.at) < 3 * 60e3);
@@ -469,22 +474,44 @@ const patchJob = (owner, id, fn) => patchLedger('wash ' + id, (store) => {
   if (!job) return null;
   return fn(job, w, store) === false ? false : job;
 });
-// The payment, found by its memo among the laundry's latest transactions, for
-// when the page lost the signature (a reload mid-wash).
-// The signature of this wash's payment, found by its memo; null when it is not
-// there. Throws when the chain could not be read, so no wash lapses on a guess.
-async function findPayment(laundry, memo, since) {
+// Every transaction carrying this wash's memo among the laundry's latest ones,
+// oldest first, for when the page lost the signature (a reload mid-wash).
+// `whole` is false when the look stopped before reaching the wash's start.
+// Throws when the chain could not be read, so no wash lapses on a guess.
+async function findPayments(laundry, memo, since) {
+  const sigs = [];
   let before;
   for (let page = 0; page < 5; page++) {
     const list = await mainnetCall('getSignaturesForAddress', [laundry, { limit: 1000, commitment: 'confirmed', ...(before ? { before } : {}) }]);
     // exact match: the laundry's own payout and refund carry this memo plus a suffix
-    const hit = (list || []).find((s) => !s.err && s.memo && s.memo.split('; ').some((m) => m.trim().endsWith('] ' + memo)));
-    if (hit) return hit.signature;
+    for (const s of list || []) if (!s.err && s.memo && s.memo.split('; ').some((m) => m.trim().endsWith('] ' + memo))) sigs.unshift(s.signature);
     const last = list && list[list.length - 1];
-    if (!last || list.length < 1000 || (since && last.blockTime && last.blockTime * 1000 < since - 120e3)) return null;
+    if (!last || list.length < 1000 || (since && last.blockTime && last.blockTime * 1000 < since - 120e3)) return { sigs, whole: true };
     before = last.signature;
   }
-  return undefined;                     // it stopped before reaching the wash's start: it cannot say
+  return { sigs, whole: false };
+}
+// This wash's payment, looked for by its memo: { sig, paid } for the one its
+// owner signed, null when the chain holds none, and { past } when it cannot say
+// yet. Anyone who has seen a memo on chain can send the laundry a transaction
+// carrying it, so a match is only a candidate: readPayment decides, and one it
+// turns down is passed over, never held against the wash. A stranger can only
+// add matches after the real one, so the oldest are read first, eight a look,
+// which keeps one ask from costing more chain reads than that. `past` is the
+// last match turned down for good, kept on the wash: the next look goes on
+// after it, so a ninth match is still read. Only once every match has been
+// read and turned down does the chain hold none.
+async function searchPayment({ owner, laundry, memo, since, past }) {
+  const { sigs, whole } = await findPayments(laundry, memo, since);
+  const from = past ? sigs.indexOf(past) + 1 : 0;           // one not found again: from the oldest
+  let clean = whole, last = from ? past : undefined;
+  for (const signature of sigs.slice(from, from + 8)) {
+    const paid = await readPayment({ signature, owner, laundry, memo });
+    if (!paid.pending && !paid.error) return { sig: signature, paid };
+    if (paid.pending) clean = false;
+    else if (clean) last = signature;                       // turned down for good, and none before it still open
+  }
+  return clean && sigs.length <= from + 8 ? null : { past: last };
 }
 // Reads the payment back from the chain. It has to have succeeded, be signed by
 // the player, carry this wash's memo, and leave the laundry up by what it paid.
@@ -496,9 +523,14 @@ async function readPayment({ signature, owner, laundry, memo }) {
   const keys = [...m.accountKeys, ...(la.writable || []), ...(la.readonly || [])];
   // signed by the player (a wallet may have someone else pay the network fee)
   if (!m.accountKeys.slice(0, (m.header && m.header.numRequiredSignatures) || 1).includes(owner)) return { error: 'That payment came from another wallet.' };
-  // exactly one laundry memo, and it is this wash's: one payment can never cover two washes
-  const memos = (tx.meta.logMessages || []).filter((l) => /Memo \(len \d+\): "laundry:/.test(l));
-  if (memos.length !== 1 || !memos[0].includes('"' + memo + '"')) return { error: 'That payment belongs to another wash.' };
+  // Exactly one laundry memo, and it is this wash's: one payment can never cover
+  // two washes. It is read from the payment's own instructions to the Memo
+  // program, never from its log lines: any program can write a line that looks
+  // like a memo, one line can name many washes, and long logs are cut short.
+  // An instruction another program makes on the way does not count.
+  const memos = (m.instructions || []).filter((ix) => MEMO_PROGRAMS.includes(m.accountKeys[ix.programIdIndex]))
+    .map((ix) => Buffer.from(b58decode(String(ix.data || '')) || []).toString('utf8')).filter((t) => t.startsWith('laundry:'));
+  if (memos.length !== 1 || memos[0] !== memo) return { error: 'That payment belongs to another wash.' };
   const i = keys.indexOf(laundry);
   if (i < 0) return { error: 'That payment did not reach the laundry.' };
   return { lamports: tx.meta.postBalances[i] - tx.meta.preBalances[i] };
@@ -606,9 +638,13 @@ async function evmPaid(owner, job, body, laundry) {
     return { reply: [400, { error: why }] };
   }
   if (status !== 'success') {
-    const idle = !hash && !job.evmTx && (status === 'waiting' || status === 'unknown');
-    if (idle && Date.now() - Date.parse(job.at) > 30 * 60e3) {
-      const why = 'The payment never left your wallet, so nothing was taken.';
+    // While Relay has not seen it paid, the wash lapses by age: after half an
+    // hour when no payment was named, and after six hours whatever hash the
+    // page handed in, since a made-up hash would otherwise keep it open for
+    // good. A payment Relay has seen is never let go here: it fills or goes back.
+    const unseen = status === 'waiting' || status === 'unknown', named = Boolean(hash || job.evmTx);
+    if (unseen && Date.now() - Date.parse(job.at) > (named ? 6 * 3600e3 : 30 * 60e3)) {
+      const why = named ? 'The bridge never saw that payment, so this wash has lapsed.' : 'The payment never left your wallet, so nothing was taken.';
       await patchJob(owner, job.id, (j) => { if (j.state === 'awaiting') { j.state = 'expired'; j.error = why; } });
       return { reply: [400, { error: why }] };
     }
@@ -690,31 +726,73 @@ async function sendOnce({ conn, built, signer, record }) {
   const st = await settleSig(sig, built.lastValidBlockHeight).catch(() => null);
   return { sig, status: st || 'unknown' };
 }
+// Once a wash is drawn it stands. When its payout cannot be built or sent, the
+// drawn value goes out in SOL instead, so a wash can never be made to hand its
+// stake back because of how it was drawn. The stake itself only goes back for
+// a wash that was never drawn (a payment that came in short).
+const SOL_WHY = 'The swap could not go through, so your wash is paid in SOL.';
+// A SOL wash whose payout could not be sent: the same SOL goes out again.
+const SEND_WHY = 'Your SOL did not go out the first time.';
+const solWhy = (job) => (job.mint === SOL_MINT ? SEND_WHY : SOL_WHY);
+// A drawn value can be more than came in, so it only goes out while the
+// laundry keeps FLOAT back for fees. Until then the wash waits, owed.
+const LOW_WHY = 'The laundry is low on SOL right now. Your wash goes out once it is topped up.';
 // A wash's refund, sent once. A request claims the refund on the ledger before
 // building it, and a claim holds for 90 seconds, so two requests (two tabs, a
 // reload, the sweeper) can never both send one. `replacing` is a refund the
 // chain says failed, which a new one may take the place of. Returns [status, body].
-async function refundOnce({ owner, id, lamports, why, replacing }) {
+// `stands` is given for a wash that was drawn: what goes out is then its drawn
+// value in SOL (`lamports`), under the same claim, and the wash ends done like
+// any other, its seed shown.
+async function refundOnce({ owner, id, lamports, why, replacing, stands }) {
   const claim = crypto.randomUUID();
+  let sol = Boolean(stands);
   const took = await patchJob(owner, id, (x) => {
     if (['refunded', 'done', 'expired', 'failed'].includes(x.state)) return false;
     if (x.refundSig && x.refundSig !== replacing) return false;               // one is out there: the chain settles it
     if (x.refundClaim && Date.now() - x.refundClaim.at < 90e3) return false;  // another request is on it
     x.refundClaim = { id: claim, at: Date.now() }; x.state = 'refunding'; x.error = why; x.refundLamports = lamports;
-    delete x.refundSig; delete x.refundValid;
+    delete x.refundSig; delete x.refundValid; delete x.heldAt;
+    if (stands && !x.solOut) {
+      // from here on it is a SOL wash; the token that was asked for is kept for the record
+      x.solOut = true; x.washed = lamports; x.base = stands.base;
+      if (x.mint !== SOL_MINT) { x.asked = x.mint; x.mint = SOL_MINT; }
+      delete x.outSig; delete x.outValid;
+    }
+    sol = Boolean(x.solOut);
   });
-  if (!took) return [202, { waiting: true, error: why + ' Your refund is on its way.' }];
+  if (!took) return [202, { waiting: true, error: why + (sol ? ' It is on its way.' : ' Your refund is on its way.') }];
   const web3 = await import('@solana/web3.js');
   const { buildSend } = await import('../laundry-swap.js');
   const conn = mainnetConn(web3), house = await washer();
+  // A drawn value only goes out while the laundry keeps FLOAT back for fees.
+  // Until then the wash waits as stuck, owed, and the next ask or the sweeper
+  // sends it. A refund is the player's own payment going back: never held.
+  if (sol) {
+    let bal = null;
+    try { bal = await retry(() => conn.getBalance(house.publicKey)); } catch {}
+    const low = bal !== null && bal - lamports - ATA_RENT < FLOAT;
+    if (bal === null || low) {
+      await patchJob(owner, id, (x) => {
+        if (!x.refundClaim || x.refundClaim.id !== claim) return false;
+        x.state = 'stuck'; x.error = why; x.refundLamports = lamports; delete x.refundClaim;
+        if (low) x.heldAt = Date.now();
+      });
+      return [202, { waiting: true, error: low ? LOW_WHY : why + ' It will go out shortly.' }];
+    }
+  }
   let sent, failure = '';
   try {
-    const built = await retry(() => buildSend({ conn, web3, from: house.publicKey, to: owner, lamports, memo: memoFor(id) + ':refund' }));
+    const built = await retry(() => buildSend({ conn, web3, from: house.publicKey, to: owner, lamports, memo: memoFor(id) + (sol ? ':out' : ':refund') }));
     sent = await sendOnce({ conn, built, signer: house, record: async (sig, valid) => {
       const ok = await patchJob(owner, id, (x) => { if (!x.refundClaim || x.refundClaim.id !== claim) return false; x.refundSig = sig; x.refundValid = valid; });
       if (!ok) throw new Error('the refund could not be recorded');
     } });
   } catch (e) { failure = String((e && e.message) || e).slice(0, 200); sent = { status: 'failed' }; }
+  if (sent.status === 'ok' && sol) {
+    const fresh = (await loadAt()).store.wallets[owner].laundry.find((x) => x.id === id);
+    return [200, await completeWash({ owner, job: fresh, signature: sent.sig })];
+  }
   if (sent.status === 'ok') {
     const explorer = `https://solscan.io/tx/${sent.sig}`;
     await patchJob(owner, id, (x, ww) => {
@@ -730,11 +808,20 @@ async function refundOnce({ owner, id, lamports, why, replacing }) {
       x.state = 'stuck'; x.error = why; x.refundLamports = lamports; x.refundError = failure;
       delete x.refundSig; delete x.refundValid; delete x.refundClaim;
     });
-    return [202, { waiting: true, error: why + ' Your refund will go out shortly.' }];
+    return [202, { waiting: true, error: why + (sol ? ' It will go out shortly.' : ' Your refund will go out shortly.') }];
   }
   // out there but not confirmed yet: the chain settles it on a later ask
   await patchJob(owner, id, (x) => { if (!x.refundClaim || x.refundClaim.id !== claim) return false; delete x.refundClaim; });
-  return [202, { waiting: true, error: why + ' Your refund is on its way.', explorer: `https://solscan.io/tx/${sent.sig}` }];
+  return [202, { waiting: true, error: why + (sol ? ' It is on its way.' : ' Your refund is on its way.'), explorer: `https://solscan.io/tx/${sent.sig}` }];
+}
+// What a claimed wash drew, from its own record, so it reads the same whenever
+// it is settled: the cycle, the amount washed, and what that comes to.
+function drawOf(job) {
+  const range = job.range || { lo: 0.1, hi: 0.1 };
+  const drawn = washCycle(job.seed, job.clientSeed, job.nonce, range);
+  const cycle = job.freeRinse ? { key: 'rinse', name: 'No fee', chance: 0, mult: 1, drew: drawn.mult } : drawn;
+  const base = job.base || (job.kind === 'evm' ? Math.min(job.paid, job.quoted || job.paid) : job.expect);
+  return { range, cycle, base, gross: Math.floor(base * cycle.mult) };
 }
 // A wash left mid-way (a send not yet confirmed, a refund owed, or a server
 // that stopped) is settled from the chain on the next ask, never paid twice.
@@ -742,39 +829,49 @@ async function settleWash(res, owner, job) {
   const reply = ([code, body]) => res.status(code).json(body);
   const age = Date.now() - Date.parse(job.claimedAt || job.at);
   const back = job.kind === 'evm' ? job.paid : job.expect;
-  if (job.state === 'stuck') return reply(await refundOnce({ owner, id: job.id, lamports: job.refundLamports || back, why: job.error || 'The wash could not start.' }));
+  // a drawn wash is owed its drawn value in SOL, however often the send is tried again
+  const stands = job.solOut ? { base: job.base } : undefined;
+  const inSol = () => { const d = drawOf(job); return refundOnce({ owner, id: job.id, lamports: d.gross, why: solWhy(job), stands: { base: d.base } }); };
+  // one waiting for the laundry to be topped up is looked at again each minute, not on every ask
+  if (job.state === 'stuck' && job.heldAt && Date.now() - job.heldAt < 60e3) return reply([202, { waiting: true, error: LOW_WHY }]);
+  if (job.state === 'stuck') return reply(await refundOnce({ owner, id: job.id, lamports: job.refundLamports || back, why: job.error || 'The wash could not start.', stands }));
   if (job.state === 'refunding') {
     const why = job.error || 'The wash could not start.';
     // claimed but never signed (the request stopped): the claim runs out and another takes it
-    if (!job.refundSig) return reply(await refundOnce({ owner, id: job.id, lamports: job.refundLamports || back, why }));
+    if (!job.refundSig) return reply(await refundOnce({ owner, id: job.id, lamports: job.refundLamports || back, why, stands }));
     const st = await settleSig(job.refundSig, job.refundValid || (age > 180e3 ? 1 : 0)).catch(() => null);
+    if (st === 'ok' && job.solOut) return res.status(200).json(await completeWash({ owner, job, signature: job.refundSig }));
     if (st === 'ok') {
       const explorer = `https://solscan.io/tx/${job.refundSig}`;
       await patchJob(owner, job.id, (x) => { if (x.refundSig !== job.refundSig) return false; x.state = 'refunded'; x.refund = job.refundSig; x.explorer = explorer; delete x.refundClaim; });
       return reply([502, { error: why + ' Your SOL has been sent back.', explorer, refunded: true }]);
     }
-    if (st === 'failed') return reply(await refundOnce({ owner, id: job.id, lamports: job.refundLamports || back, why, replacing: job.refundSig }));
+    if (st === 'failed') return reply(await refundOnce({ owner, id: job.id, lamports: job.refundLamports || back, why, replacing: job.refundSig, stands }));
     return reply([202, { waiting: true, explorer: `https://solscan.io/tx/${job.refundSig}` }]);
   }
   // washing or unconfirmed: what became of the payout
   if (job.outSig) {
     const st = await settleSig(job.outSig, job.outValid || (age > 180e3 ? 1 : 0)).catch(() => null);   // an old payout's blockhash is long gone
     if (st === 'ok') return res.status(200).json(await completeWash({ owner, job, signature: job.outSig }));
-    if (st === 'failed') return reply(await refundOnce({ owner, id: job.id, lamports: back, why: 'The wash could not finish.' }));
+    if (st === 'failed') return reply(await inSol());                 // it was drawn: the wash stands
     return reply([202, { waiting: true, explorer: `https://solscan.io/tx/${job.outSig}` }]);
   }
   // claimed under send-once and stopped before a payout was even signed: nothing went out
-  if (job.state === 'washing' && job.once && age > 120e3) return reply(await refundOnce({ owner, id: job.id, lamports: back, why: 'The wash could not start.' }));
+  if (job.state === 'washing' && job.once && age > 120e3) {
+    // A payment that came in short was never drawn: what arrived goes back, and no more.
+    if (job.paid < job.expect) {
+      if (job.paid > 10_000) return reply(await refundOnce({ owner, id: job.id, lamports: job.paid, why: 'The payment came in short.' }));
+      await patchJob(owner, job.id, (x) => { if (x.state !== 'washing') return false; x.state = 'failed'; x.error = 'No payment reached the laundry.'; });
+      return reply([400, { error: 'No payment reached the laundry, so nothing was taken.' }]);
+    }
+    return reply(await inSol());
+  }
   return reply([202, { waiting: true }]);
 }
 // Marks a paid-out wash done and builds what the page shows. The amounts come
 // from the wash's own record, so a wash settled later reads the same.
 async function completeWash({ owner, job, signature }) {
-  const range = job.range || { lo: 0.1, hi: 0.1 };
-  const drawn = washCycle(job.seed, job.clientSeed, job.nonce, range);
-  const cycle = job.freeRinse ? { key: 'rinse', name: 'No fee', chance: 0, mult: 1, drew: drawn.mult } : drawn;
-  const base = job.base || (job.kind === 'evm' ? Math.min(job.paid, job.quoted || job.paid) : job.expect);
-  const gross = Math.floor(base * cycle.mult), washed = job.washed != null ? job.washed : gross;
+  const { range, cycle, base, gross } = drawOf(job), washed = job.washed != null ? job.washed : gross;
   const tok = job.mint === SOL_MINT ? { mint: SOL_MINT, symbol: 'SOL', name: 'Solana', decimals: 9 } : await tokenByMint(job.mint);
   let got = String(washed);
   if (job.mint !== SOL_MINT) {
@@ -786,10 +883,11 @@ async function completeWash({ owner, job, signature }) {
   }
   const result = { live: true, cycle, lamports: base, washed, out: Number(got) / 10 ** tok.decimals, token: tok, signature,
     paySignature: job.paySig, ...(job.kind === 'evm' ? { payExplorer: job.evmTx ? EVM[job.chain].explorer + '/tx/' + job.evmTx : null, payChain: EVM[job.chain].name } : {}),
-    explorer: `https://solscan.io/tx/${signature}`, fairness: { hash: job.hash, seed: job.seed, nonce: job.nonce, clientSeed: job.clientSeed, range, ...(job.freeRinse ? { freeRinse: true } : {}) } };
+    explorer: `https://solscan.io/tx/${signature}`, fairness: { hash: job.hash, seed: job.seed, nonce: job.nonce, clientSeed: job.clientSeed, range, ...(job.freeRinse ? { freeRinse: true } : {}) },
+    ...(job.solOut && job.asked ? { note: SOL_WHY } : {}) };          // why SOL came for a token, for the page to say
   const marked = await patchJob(owner, job.id, (x, ww, s) => {
     if (x.state === 'done') return false;
-    x.state = 'done'; x.out = got; x.outSig = signature; x.result = result;
+    x.state = 'done'; x.out = got; x.outSig = signature; x.result = result; delete x.refundClaim;
     // the laundry's winnings: kept on a shrunk wash, given back on a lucky one
     s.laundryPool = Math.round((s.laundryPool || 0) + (base - gross));
     (ww.history = ww.history || []).unshift({ game: 'laundry', bet: base, win: 0, mult: cycle.mult, mint: job.mint, out: got,
@@ -862,7 +960,7 @@ async function liveWash(req, res, body, asOwner) {
   const house = await washer(), laundry = house.publicKey.toBase58(), memo = memoFor(job.id);
 
   // ---- 1. the payment ----
-  let sig, paid;
+  let sig, paid, found = false;
   if (job.kind === 'evm') {
     const got = await evmPaid(owner, job, body, laundry);
     if (got.reply) return res.status(got.reply[0]).json(got.reply[1]);
@@ -881,9 +979,13 @@ async function liveWash(req, res, body, asOwner) {
           .catch((e) => console.warn('payment send', id, String((e && e.message) || e).slice(0, 160)));   // sent already, or refused: the chain says which
       }
     }
-    const searched = sig ? null : await findPayment(laundry, memo, Date.parse(job.at)).catch(() => undefined);
-    if (!sig && searched) sig = searched;
+    // The page lost the signature (a reload mid-wash): the payment is looked for
+    // by its memo. Only one the owner signed is taken, already read and good, and
+    // nothing found this way can end the wash.
     paid = { pending: true };
+    const hit = sig ? null : await searchPayment({ owner, laundry, memo, since: Date.parse(job.at), past: job.memoPast }).catch(() => undefined);
+    if (hit && hit.sig) { sig = hit.sig; paid = hit.paid; found = true; }
+    else if (hit && hit.past && hit.past !== job.memoPast) await patchJob(owner, id, (j) => { if (j.state !== 'awaiting' || j.paySig) return false; j.memoPast = hit.past; });
     // a fresh payment gets about 20 seconds to confirm; an old one is looked up once
     const tries = Date.now() - Date.parse(job.at) > 120e3 ? 1 : 10;
     for (let i = 0; sig && i < tries && paid.pending; i++) {
@@ -895,7 +997,7 @@ async function liveWash(req, res, body, asOwner) {
       // chain never saw it, or (with no signature) a look found nothing.
       const age = Date.now() - Date.parse(job.at);
       const gone = sig ? (await settleSig(sig, job.payValid || (age > 180e3 ? 1 : 0)).catch(() => null)) === 'failed'
-        : searched === null && age > 3 * 60e3;
+        : hit === null && age > 3 * 60e3;
       if (gone) {
         await patchJob(owner, id, (j) => { if (j.state !== 'awaiting') return false; j.state = 'expired'; j.error = 'The payment never arrived, so nothing was taken.'; });
         return res.status(400).json({ error: 'The payment never arrived, so nothing was taken.' });
@@ -913,12 +1015,19 @@ async function liveWash(req, res, body, asOwner) {
   const { store, tag } = await loadAt();
   const w = store.wallets[owner], j = (w.laundry || []).find((x) => x.id === id);
   if (!j || j.state !== 'awaiting') return res.status(202).json({ waiting: true });
-  if (sig && (w.laundry || []).some((x) => x.id !== id && x.paySig === sig)) {
+  // A payment is credited once, to one wash, whoever posts it. Every payment
+  // taken is written down for good in the ledger all wallets share, in the
+  // same write that claims its wash, so no second wash, in this wallet or any
+  // other, can be paid or refunded from it.
+  const credited = store.paySigs = store.paySigs || {};
+  if (sig && (credited[sig] || (w.laundry || []).some((x) => x.id !== id && x.paySig === sig))) {
+    if (found) return res.status(202).json({ waiting: true });   // found by its memo alone: it is not this wash's, and never ends it
     j.state = 'failed'; j.error = 'That payment was already used for another wash.';
     try { await saveAt(store, tag); } catch {}
     return res.status(400).json({ error: j.error });
   }
   j.state = 'washing'; j.paySig = sig; j.paid = paid.lamports; j.claimedAt = new Date().toISOString(); j.once = 1;
+  if (sig) credited[sig] = id;
   const rinse = freeRinseFor(w, job.expect);
   if (rinse) j.freeRinse = true;
   try { await saveAt(store, tag); }
@@ -927,7 +1036,7 @@ async function liveWash(req, res, body, asOwner) {
   const refund = async (lamports, why) => { const [code, out] = await refundOnce({ owner, id, lamports, why }); return res.status(code).json(out); };
   // a payment from another chain washes what arrived, up to what Relay quoted
   const base = job.kind === 'evm' ? Math.min(paid.lamports, job.quoted || paid.lamports) : job.expect;
-  const back = job.kind === 'evm' ? paid.lamports : job.expect;   // what a refund returns
+  // the stake only goes back for a payment that came in short, which is never drawn
   if (paid.lamports < job.expect) {
     if (paid.lamports > 10_000) return refund(paid.lamports, 'The payment came in short.');
     await patchJob(owner, id, (x) => { x.state = 'failed'; x.error = 'No payment reached the laundry.'; });
@@ -936,25 +1045,37 @@ async function liveWash(req, res, body, asOwner) {
 
   // ---- 3. the wash: the committed seed decides the cycle ----
   const range = job.range || { lo: 0.1, hi: 0.1 };
+  // The laundry keeps FLOAT back for fees. When it can not pay this wash's
+  // luckiest cycle and keep that (or can not tell), the payment goes back
+  // before the draw is looked at, whatever it drew, so a draw never decides
+  // whether a wash is paid.
+  const top = rinse ? base : Math.floor(base * (1 + range.hi));
+  let float = null;
+  try { float = await retry(() => conn.getBalance(house.publicKey)); } catch {}
+  if (float === null || float - top - ATA_RENT < FLOAT) {
+    return refund(job.kind === 'evm' ? paid.lamports : job.expect, float === null ? 'The wash could not start.' : 'The laundry is low on SOL right now.');
+  }
   const drawn = washCycle(job.seed, job.clientSeed, job.nonce, range);
   // no fees (inside, "Free Rinse"): the wash is a plain swap, nothing taken and nothing
   // added, so the reward costs the laundry nothing and the draw is still shown
   const cycle = rinse ? { key: 'rinse', name: 'No fee', chance: 0, mult: 1, drew: drawn.mult } : drawn;
   const gross = Math.floor(base * cycle.mult);
+  // From here the wash stands. A payout that cannot be built or sent is paid in
+  // SOL at the drawn value, under the refund's own claim, so it goes out once.
+  const inSol = async () => { const [code, out] = await refundOnce({ owner, id, lamports: gross, why: solWhy(job), stands: { base } }); return res.status(code).json(out); };
   let built, washed;
   try {
     if (job.mint === SOL_MINT) {
       washed = gross;
       built = await retry(() => buildSend({ conn, web3, from: house.publicKey, to: owner, lamports: washed, memo: memo + ':out' }));
     } else {
-      // a first-time holder's token account is opened out of the wash
+      // a first-time holder's token account is opened out of the wash; the swap is
+      // built on this same read of it, so the house never opens one it did not charge for
       const dest = await retry(() => destination({ conn, web3, spl, owner, mint: job.mint }));
       washed = gross - (dest.exists ? 0 : ATA_RENT);
-      built = await retry(() => buildSwap({ conn, web3, spl, house: house.publicKey, owner, mint: job.mint, lamports: washed }));
+      built = await retry(() => buildSwap({ conn, web3, spl, house: house.publicKey, owner, mint: job.mint, lamports: washed, dest }));
     }
-    const float = await retry(() => conn.getBalance(house.publicKey));
-    if (float - washed - ATA_RENT < FLOAT) throw new Error('low float');
-  } catch (e) { return refund(back, 'The wash could not start.'); }
+  } catch (e) { return inSol(); }
 
   let sent;
   try {
@@ -963,10 +1084,10 @@ async function liveWash(req, res, body, asOwner) {
         x.quoteOut = built.quote ? String(built.quote.outAmount) : String(washed); });
       if (!ok) throw new Error('the payout could not be recorded');
     } });
-  } catch (e) { return refund(back, 'The wash could not start.'); }     // nothing went out: the record comes first
+  } catch (e) { return inSol(); }                 // nothing went out: the record comes first
   if (sent.status === 'failed') {
     await patchJob(owner, id, (x) => { delete x.outSig; delete x.outValid; });
-    return refund(back, 'The wash could not start.');
+    return inSol();
   }
   if (sent.status === 'unknown') {
     await patchJob(owner, id, (x) => { x.state = 'unconfirmed'; x.explorer = `https://solscan.io/tx/${sent.sig}`; });
@@ -1219,10 +1340,11 @@ async function vendInfo() {
     return { ...base, stock: Math.max(0, stock.length - openWins(store)), wallet: key.publicKey.toBase58() };
   } catch { return base; }
 }
-// A new wallet's record. One connection starts at most 30 new wallets a day
-// on free bubbles, so a script making throwaway wallets cannot flood the
-// ledger or farm them. Swaps and pulls are never held back by it, and phones
-// sharing one carrier address are well inside it.
+// A new wallet's record. One connection gives at most 30 wallets a day their
+// first free bubbles, however each wallet's record came to be (a swap, a pull
+// or an invite makes one too), so a script making throwaway wallets cannot
+// farm them. Swaps and pulls are never held back by it, and phones sharing
+// one carrier address are well inside it.
 const newWallet = () => ({ staked: {}, detail: {}, accrued: 0 });
 const BORN_PER_IP = Number(process.env.LAUNDRY_NEW_WALLETS_PER_IP || 30);
 function bornOk(store, req) {
@@ -1321,17 +1443,26 @@ export default async function handler(req, res) {
           const age = Date.now() - Date.parse(j.claimedAt || j.at);
           const open = ['washing', 'unconfirmed', 'refunding', 'stuck'].includes(j.state)
             || (j.state === 'awaiting' && (j.paySig || j.kind === 'evm' || age > 10 * 60e3));
-          if (open && age > 2 * 60e3) due.push({ owner, id: j.id, at: Date.parse(j.at) });
+          // owed: the laundry holds this wash's money for sure (it was claimed, or its payment is known)
+          if (open && age > 2 * 60e3) due.push({ owner, id: j.id, at: Date.parse(j.at), owed: j.state !== 'awaiting' || Boolean(j.paySig) });
         }
       }
+      // Washes the laundry holds money for go first, oldest first. The rest are
+      // still waiting on a payment: they take turns, from a different one each
+      // run, and are always left ten seconds of it. So a pile of old open
+      // washes can never use up every sweep ahead of one that is owed.
       due.sort((a, b) => a.at - b.at);
-      for (const d of due) {
-        if (Date.now() - t0 > 25e3) break;                               // one wash can take 25 seconds more; the function has 60
+      const owed = due.filter((d) => d.owed), rest = due.filter((d) => !d.owed);
+      const turn = rest.length ? crypto.randomInt(rest.length) : 0;
+      const sweepWash = async (d) => {
         const cap = captured();
         try { await liveWash(req, cap, { job: d.id }, d.owner); }
         catch (e) { cap.code = 500; console.error('sweep wash', d.id, String((e && e.message) || e).slice(0, 160)); }
         seen.push(d.id.slice(0, 8) + ':' + cap.code + (cap.body && cap.body.live ? ':done' : cap.body && cap.body.waiting ? ':waiting' : ''));
-      }
+      };
+      // one wash can take 25 seconds more; the function has 60
+      for (const d of owed) { if (Date.now() - t0 > (rest.length ? 15e3 : 25e3)) break; await sweepWash(d); }
+      for (const d of [...rest.slice(turn), ...rest.slice(0, turn)]) { if (Date.now() - t0 > 25e3) break; await sweepWash(d); }
       // prizes that stopped part way: sent (done), or never sent (the claim given back)
       for (const g of ((store.giveaway || {}).log || [])) {
         if (Date.now() - t0 > 40e3) break;
@@ -1352,13 +1483,15 @@ export default async function handler(req, res) {
           if (Date.now() - t0 > 45e3 || (v.state !== 'claiming' && v.state !== 'unconfirmed')) continue;
           const settled = await settleWin(owner, v);
           if (!settled) continue;
-          await patchWallet(owner, (ww) => {
+          const applied = await patchWallet(owner, (ww) => {
             const x = (ww.vendWins || []).find((y) => y.id === v.id);
             if (!x || (x.state !== 'claiming' && x.state !== 'unconfirmed')) return false;
+            // only the claim that was judged: a newer one made since is not this verdict's to undo
+            if (x.signature !== v.signature || x.claimAt !== v.claimAt) return false;
             if (settled === 'claimed') { x.state = 'claimed'; x.claimedAt = x.claimedAt || new Date().toISOString(); }
             else { x.state = 'won'; delete x.mint; delete x.signature; delete x.claimAt; delete x.validUntil; }
           });
-          seen.push('nft ' + v.id.slice(0, 8) + ':' + settled);
+          if (applied) seen.push('nft ' + v.id.slice(0, 8) + ':' + settled);
         }
       }
       // a copy of the whole ledger once a day, kept by date
@@ -1460,7 +1593,9 @@ export default async function handler(req, res) {
       if (day.ips[ip]) return no('One link a day for each connection.');
       if ((day.by[inviter] || 0) >= SOCKS.perDay) return no('That link is full for today.');
       const inv = store.wallets[inviter] = store.wallets[inviter] || { staked: {}, detail: {}, accrued: 0 };
-      starterFor(w, box); takePops(w, box);
+      // the friend's first free bubbles count against the connection's day like anyone's
+      if (w.starterRound || w.starterAt || bornOk(store, req)) starterFor(w, box);
+      takePops(w, box);
       w.referredBy = inviter; w.pops = Math.min(9999, (w.pops || 0) + SOCKS.join);
       inv.pops = Math.min(9999, (inv.pops || 0) + SOCKS.join); inv.refJoined = (inv.refJoined || 0) + 1;
       day.ips[ip] = 1; day.by[inviter] = (day.by[inviter] || 0) + 1;
@@ -1544,7 +1679,7 @@ export default async function handler(req, res) {
       const owner = ownerFromSession(req);
       if (!owner) return res.status(401).json({ error: 'Connect your wallet first' });
       const id = String(body.id || '');
-      const patchWin = (fn) => patchWallet(owner, (ww) => { const v = (ww.vendWins || []).find((x) => x.id === id); if (v) fn(v); });
+      const patchWin = (fn) => patchWallet(owner, (ww) => { const v = (ww.vendWins || []).find((x) => x.id === id); return v ? fn(v) : undefined; });
       const done = async (win) => ({ claimed: true, mint: win.mint, signature: win.signature, explorer: win.signature ? `https://solscan.io/tx/${win.signature}` : null, ...(await nftCard(win.mint)) });
       let { store, tag } = await loadAt();
       let win = ((store.wallets[owner] || {}).vendWins || []).find((x) => x.id === id);
@@ -1554,7 +1689,14 @@ export default async function handler(req, res) {
       if (win.state === 'claiming' || win.state === 'unconfirmed') {
         const settled = await settleWin(owner, win);
         if (!settled) return res.status(202).json({ waiting: true, error: 'Sending, check your wallet in a minute.', explorer: win.signature ? `https://solscan.io/tx/${win.signature}` : null });
-        await patchWin((v) => { if (settled === 'claimed') v.state = 'claimed'; else { v.state = 'won'; delete v.mint; delete v.signature; delete v.claimAt; } });
+        // The verdict belongs to the claim that was judged. If a newer claim has
+        // taken its place since (another tab, the sweeper), that one is left
+        // alone: undoing it here would send a second NFT for the one win.
+        const judged = { signature: win.signature, claimAt: win.claimAt };
+        await patchWin((v) => {
+          if ((v.state !== 'claiming' && v.state !== 'unconfirmed') || v.signature !== judged.signature || v.claimAt !== judged.claimAt) return false;
+          if (settled === 'claimed') v.state = 'claimed'; else { v.state = 'won'; delete v.mint; delete v.signature; delete v.claimAt; }
+        });
         ({ store, tag } = await loadAt());
         win = store.wallets[owner].vendWins.find((x) => x.id === id);
         if (win.state === 'claimed') { memo.delete('vendstock'); return res.status(200).json(await done(win)); }
@@ -1609,9 +1751,13 @@ export default async function handler(req, res) {
         let shown = null;
         const ok = await patchLedger('pops in', (store) => {
           const had = store.wallets[owner];
-          if (!had && !bornOk(store, req)) return false;
+          // A wallet's first free bubbles count against its connection's day
+          // wherever its record was made, so making the record another way
+          // first (a swap, a pull, an invite) is no way around the day's count.
+          const over = !(had && (had.starterRound || had.starterAt)) && !bornOk(store, req);
+          if (over && !had) return false;
           const w = store.wallets[owner] = had || newWallet();
-          const starter = starterFor(w, box), fresh = takePops(w, box);
+          const starter = over ? 0 : starterFor(w, box), fresh = takePops(w, box);
           shown = { pops: w.pops || 0, candy: candyOf(w), socks: w.socks || 0, ...(starter ? { starter: STARTER_POPS } : {}) };
           return starter || fresh || !had ? w : false;
         });
@@ -1856,11 +2002,12 @@ export default async function handler(req, res) {
       const laundryKey = (await washer()).publicKey.toBase58();
       // An unpaid wash lapses once its payment can no longer land (ten minutes is
       // well past a blockhash's life), but only after checking the chain for it;
-      // one whose payment turns up is kept, with its payment, for the sweeper.
+      // one whose payment turns up (signed by this wallet, read and good) is
+      // kept, with its payment, for the sweeper.
       const looked = {};
       for (const j of first.laundry || []) {
         if (j.v === 2 && j.kind !== 'evm' && j.state === 'awaiting' && !j.paySig && Date.now() - Date.parse(j.at) > 10 * 60e3) {
-          looked[j.id] = await findPayment(laundryKey, memoFor(j.id), Date.parse(j.at)).catch(() => undefined);
+          looked[j.id] = await searchPayment({ owner, laundry: laundryKey, memo: memoFor(j.id), since: Date.parse(j.at), past: j.memoPast }).catch(() => undefined);
         }
       }
       const web3 = await import('@solana/web3.js');
@@ -1877,8 +2024,10 @@ export default async function handler(req, res) {
         if (!w?.round?.seed || w.round.game !== 'laundry' || w.round.hash !== first.round.hash) { reply = [409, { error: 'The machine reset, press Swap again', recommit: true }]; return false; }
         for (const j of w.laundry || []) {
           if (j.state !== 'awaiting' || j.paySig || !(j.id in looked)) continue;
-          if (looked[j.id] === null) { j.state = 'expired'; j.error = 'The payment never arrived, so nothing was taken.'; }
-          else if (looked[j.id]) j.paySig = looked[j.id];
+          const seen = looked[j.id];
+          if (seen === null) { j.state = 'expired'; j.error = 'The payment never arrived, so nothing was taken.'; }
+          else if (seen && seen.sig) j.paySig = seen.sig;
+          else if (seen && seen.past) j.memoPast = seen.past;
         }
         if ((w.laundry || []).filter(liveJob).length >= 3) { reply = [429, { error: 'Finish your last wash first, or give it a few minutes.' }]; return false; }
         // the commitment moves onto the wash, so the cycle was fixed before the player paid

@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import WS from 'ws';
 import * as web3 from '@solana/web3.js';
 import * as blob from './tools-dev-blob-stub.mjs';
+await import('./tools-dev-guard.mjs');            // stops unless the store is the in-memory one
 
 const PORT = 18899, REAL = 'https://api.mainnet-beta.solana.com';
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

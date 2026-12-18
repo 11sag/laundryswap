@@ -821,10 +821,18 @@ export default async function handler(req, res) {
       if (!/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(sig)) return res.status(400).json({ error: 'Bad signature' });
       if (slowDown('status:' + ipOf(req), 120)) return res.status(429).json({ error: 'Slow down a moment.' });
       const { value } = await conn().getSignatureStatuses([sig], { searchTransactionHistory: false });
-      const st = value && value[0];
+      let st = value && value[0];
       const until = Number(req.query.until) || 0;
-      // not seen, and its blockhash has run out: it never landed, and now it never will
-      if (!st && until && (await conn().getBlockHeight('confirmed')) > until) return res.status(200).json({ status: 'expired' });
+      // Not seen, and its blockhash has run out. A node forgets a landed one
+      // after a couple of minutes, so its history is asked before saying it
+      // never landed. If the history can't be read, nothing is claimed.
+      if (!st && until && (await conn().getBlockHeight('confirmed')) > until) {
+        const old = await conn().getSignatureStatuses([sig], { searchTransactionHistory: true }).catch(() => null);
+        if (!old) return res.status(200).json({ status: null });
+        st = old.value && old.value[0];
+        // not there either: it never landed, and now it never will
+        if (!st) return res.status(200).json({ status: 'expired' });
+      }
       return res.status(200).json({ status: !st ? null : st.err ? 'failed' : st.confirmationStatus });
     }
 

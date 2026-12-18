@@ -66,6 +66,34 @@ const other = Keypair.generate();
 const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: other.publicKey, toPubkey: other.publicKey, lamports: 1 }));
 tx.feePayer = other.publicKey; tx.recentBlockhash = '11111111111111111111111111111111'; tx.sign(other);
 r = await call('send', { owner: me, body: { signed: tx.serialize().toString('base64') } }); ok(r.code === 400 && /this wallet/.test(r.j.error), 'a transaction paid by another wallet is never sent');
+// ---- status: a transaction that landed is never called expired ----
+// A stand-in node (nothing leaves this machine). Like a real one, it has
+// forgotten a transaction from a few minutes ago unless its history is asked.
+{
+  const realFetch = globalThis.fetch, asked = [];
+  let history = null, historyDown = false;
+  globalThis.fetch = async (_url, init = {}) => {
+    const m = JSON.parse(init.body), deep = Boolean(m.params[1] && m.params[1].searchTransactionHistory);
+    asked.push(m.method + (deep ? ':history' : ''));
+    if (deep && historyDown) return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32011, message: 'Transaction history is not available from this node' } }), { status: 200 });
+    const result = m.method === 'getBlockHeight' ? 1000 : { context: { slot: 500 }, value: [deep ? history : null] };
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }), { status: 200 });
+  };
+  const sig = '5'.repeat(88), past = { sig, until: '900' };          // the node is at block 1000: past 900, it can no longer land
+  history = { slot: 100, confirmations: null, err: null, confirmationStatus: 'finalized' };
+  r = await call('status', { extra: past });
+  ok(r.code === 200 && r.j.status === 'finalized' && asked.includes('getSignatureStatuses:history'), 'one that landed minutes ago is found in the node’s history, not called expired');
+  history = { slot: 100, confirmations: null, err: { InstructionError: [0, 'Custom'] }, confirmationStatus: 'finalized' };
+  r = await call('status', { extra: past }); ok(r.j.status === 'failed', 'one that landed and failed is called failed');
+  history = null;
+  r = await call('status', { extra: past }); ok(r.j.status === 'expired', 'one the history doesn’t hold either is expired');
+  historyDown = true;
+  r = await call('status', { extra: past }); ok(r.code === 200 && r.j.status === null, 'a history that can’t be read claims nothing');
+  historyDown = false; asked.length = 0;
+  r = await call('status', { extra: { sig, until: '2000' } });
+  ok(r.j.status === null && !asked.includes('getSignatureStatuses:history'), 'one that can still land is just not seen yet');
+  globalThis.fetch = realFetch;
+}
 // twenty builds a minute per wallet, then a pause
 let last; for (let i = 0; i < 21; i++) last = await call('build', { owner: me, body: { op: 'sweep' } });
 ok(last.code === 429, 'a wallet asking too fast is told to slow down');

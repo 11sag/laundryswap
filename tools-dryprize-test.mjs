@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
 import * as blob from './tools-dev-blob-stub.mjs';
 import { FEE_WALLET } from './dryer-core.js';
+await import('./tools-dev-guard.mjs');            // stops unless the store is the in-memory one
 
 const PORT = 18931;
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

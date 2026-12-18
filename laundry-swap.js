@@ -8,11 +8,22 @@ const JUP = 'https://lite-api.jup.ag';
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const ATA_RENT = 2039280;        // lamports to open a token account
 
+// The free API answers a few requests every few seconds and then 429. A 429
+// waits for its window to reset (up to 4 seconds a time, 3 times) and asks
+// again, so a busy minute does not turn a token wash into a SOL one.
 async function jup(path, opts) {
-  const r = await fetch(JUP + path, { ...(opts || {}), signal: AbortSignal.timeout(9000) });
-  const d = await r.json().catch(() => null);
-  if (!r.ok || !d || d.error) throw new Error((d && (d.error || d.message)) || ('Jupiter ' + r.status));
-  return d;
+  for (let tries = 0; ; tries++) {
+    const r = await fetch(JUP + path, { ...(opts || {}), signal: AbortSignal.timeout(9000) });
+    if (r.status === 429 && tries < 3) {
+      await r.arrayBuffer().catch(() => {});
+      const reset = Number(r.headers.get('x-ratelimit-reset')) * 1000 || 0;
+      await new Promise((ok) => setTimeout(ok, Math.min(Math.max(reset - Date.now(), 500), 4000)));
+      continue;
+    }
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d || d.error) throw new Error((d && (d.error || d.message)) || ('Jupiter ' + r.status));
+    return d;
+  }
 }
 
 // maxAccounts keeps the route small enough that the account-opening instruction
@@ -27,14 +38,17 @@ export const prices = (ids) => jup('/price/v3?ids=' + ids.join(','));
 export const tokenInfo = (query) => jup('/tokens/v2/search?query=' + encodeURIComponent(query));
 
 // The player's account for this token, under whichever token program owns the
-// mint, and whether it exists yet.
+// mint, and whether it exists yet. It exists only as a real token account: an
+// address that was merely sent some SOL is not one, and is opened (and paid
+// for out of the wash) like any new account.
 export async function destination({ conn, web3, spl, owner, mint }) {
   const mintKey = new web3.PublicKey(mint);
   const info = await conn.getAccountInfo(mintKey);
   if (!info) throw new Error('No such token');
   const program = info.owner;
   const ata = spl.getAssociatedTokenAddressSync(mintKey, new web3.PublicKey(owner), false, program);
-  const exists = Boolean(await conn.getAccountInfo(ata));
+  const acc = await conn.getAccountInfo(ata);
+  const exists = Boolean(acc) && acc.owner.equals(program) && acc.data.length >= 165;
   return { ata, program, exists };
 }
 
@@ -57,10 +71,13 @@ export async function buildSwap(args) {
   throw new Error('No route small enough for one transaction right now');
 }
 
-// An unsigned v0 transaction for the swap, plus what it was built from.
-async function buildOnce({ conn, web3, spl, house, owner, mint, lamports, slippageBps = 100, maxAccounts = 48 }) {
+// An unsigned v0 transaction for the swap, plus what it was built from. `dest`
+// is the caller's own read of the player's token account, when it made one:
+// what it took out of the wash for a new account and what this transaction
+// pays to open are then the same read.
+async function buildOnce({ conn, web3, spl, house, owner, mint, lamports, slippageBps = 100, maxAccounts = 48, dest }) {
   const q = await quote(mint, lamports, slippageBps, maxAccounts);
-  const dest = await destination({ conn, web3, spl, owner, mint });
+  dest = dest || await destination({ conn, web3, spl, owner, mint });
   const si = await jup('/swap/v1/swap-instructions', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -71,8 +88,10 @@ async function buildOnce({ conn, web3, spl, house, owner, mint, lamports, slippa
   });
   const instructions = [
     ...(si.computeBudgetInstructions || []).map((i) => toIx(web3, i)),
-    // open the player's account for this token if they have never held it
-    spl.createAssociatedTokenAccountIdempotentInstruction(house, dest.ata, new web3.PublicKey(owner), new web3.PublicKey(mint), dest.program),
+    // Open the player's account for this token if they had none when it was
+    // read. One that was there is never opened again at the house's cost: if
+    // it has been closed since, the swap just does not go through.
+    ...(dest.exists ? [] : [spl.createAssociatedTokenAccountIdempotentInstruction(house, dest.ata, new web3.PublicKey(owner), new web3.PublicKey(mint), dest.program)]),
     ...(si.setupInstructions || []).map((i) => toIx(web3, i)),
     toIx(web3, si.swapInstruction),
     ...(si.cleanupInstruction ? [toIx(web3, si.cleanupInstruction)] : []),
